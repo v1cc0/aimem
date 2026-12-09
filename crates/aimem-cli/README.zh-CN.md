@@ -2,7 +2,7 @@
 
 **语言 / Language / 言語：** [English](https://github.com/v1cc0/aimem/blob/main/crates/aimem-cli/README.md) | 简体中文 | [日本語](https://github.com/v1cc0/aimem/blob/main/crates/aimem-cli/README.ja.md)
 
-`aimem-cli` 提供 AiMem 的 `aimem` 命令行接口。
+`aimem-cli` 提供 `aimem` 命令行工具和 stdio MCP 服务。
 
 ## 0.5.0 升级：破坏性变更
 
@@ -24,8 +24,10 @@
 
 ## 安装
 
+在仓库根目录运行以下命令。
+
 ```bash
-cargo install aimem-cli
+cargo install --path crates/aimem-cli --locked
 ```
 
 ## 用法
@@ -36,6 +38,10 @@ aimem wake-up
 aimem search "hybrid search"
 aimem mine /path/to/project --no-embed
 ```
+
+## MCP
+
+运行 `aimem --mcp` 启动服务。将客户端原来的 `aimem-mcp` 命令改为 `aimem`，参数设为 `["--mcp"]`。服务支持 `--db-path`，也继续读取 `AIMEM_DB_PATH`。[MCP 工具与示例](https://github.com/v1cc0/aimem/blob/main/README.zh-CN.md#mcp)
 
 ## Remote embedding
 

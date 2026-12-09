@@ -12,8 +12,8 @@ cargo test
 ## Workspace
 
 - `crates/aimem-core` — reusable Rust library
-- `crates/aimem-cli` — CLI binary
-- `crates/aimem-mcp` — MCP server binary
+- `crates/aimem-cli` — `aimem` binary with CLI commands and the `--mcp` server
+- `crates/aimem-bench` — benchmark runner
 
 ## Before opening a PR
 

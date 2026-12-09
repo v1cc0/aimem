@@ -1,5 +1,7 @@
 # Private Codex MCP Plan
 
+This plan describes the original standalone server. Run the current server with `aimem --mcp` and see the [smoke test](private-codex-mcp-smoke-test.md) for current examples.
+
 ## Goal
 
 Build a private MCP server on top of AiMem so Codex can:

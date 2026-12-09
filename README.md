@@ -4,16 +4,13 @@
 
 [![crates.io: aimem-core](https://img.shields.io/crates/v/aimem-core)](https://crates.io/crates/aimem-core)
 [![crates.io: aimem-cli](https://img.shields.io/crates/v/aimem-cli)](https://crates.io/crates/aimem-cli)
-[![crates.io: aimem-mcp](https://img.shields.io/crates/v/aimem-mcp)](https://crates.io/crates/aimem-mcp)
-
 
 AiMem is Rust-first local memory infrastructure for AI agents.
 
 It stores long-term memory in a single Turso database and exposes:
 
 - `aimem-core` — storage, mining, search, memory layers, knowledge graph
-- `aimem` — CLI
-- `aimem-mcp` — stdio MCP server
+- `aimem` — CLI and stdio MCP server
 
 ## 0.5.0 upgrade: breaking changes
 
@@ -30,7 +27,7 @@ It stores long-term memory in a single Turso database and exposes:
 crates/
 ├── aimem-core/
 ├── aimem-cli/
-└── aimem-mcp/
+└── aimem-bench/
 ```
 
 ## Highlights
@@ -93,16 +90,10 @@ and skip already-filed IDs before embedding on retries.
 
 Building from source requires Rust 1.95 or newer.
 
-CLI:
+Install the CLI and MCP server from this checkout.
 
 ```bash
-cargo install aimem-cli
-```
-
-MCP server:
-
-```bash
-cargo install aimem-mcp
+cargo install --path crates/aimem-cli --locked
 ```
 
 Library:
@@ -196,8 +187,10 @@ Useful notes:
 ## MCP
 
 ```bash
-aimem-mcp
+aimem --mcp
 ```
+
+For MCP clients, set the command to `aimem` and the arguments to `["--mcp"]` in place of the old `aimem-mcp` command. Set `--db-path /path/to/aimem.db` to choose a database explicitly. Existing `AIMEM_DB_PATH` settings still work.
 
 Current tools:
 

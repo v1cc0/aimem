@@ -6,8 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "CLI for AiMem"
-keywords = ["ai", "memory", "cli", "agent", "search"]
+description = "CLI and stdio MCP server for AiMem"
+keywords = ["ai", "memory", "cli", "agent", "mcp"]
 categories = ["command-line-utilities"]
 readme = "README.md"
 
@@ -23,3 +23,9 @@ serde_json.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+turso.workspace = true
+md5.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

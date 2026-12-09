@@ -2,7 +2,7 @@
 
 **Language / 语言 / 言語:** English | [简体中文](https://github.com/v1cc0/aimem/blob/main/crates/aimem-cli/README.zh-CN.md) | [日本語](https://github.com/v1cc0/aimem/blob/main/crates/aimem-cli/README.ja.md)
 
-`aimem-cli` provides the `aimem` command-line interface for AiMem.
+`aimem-cli` provides the `aimem` command-line interface and stdio MCP server.
 
 ## 0.5.0 upgrade: breaking changes
 
@@ -23,8 +23,10 @@
 
 ## Install
 
+From the repository root, run:
+
 ```bash
-cargo install aimem-cli
+cargo install --path crates/aimem-cli --locked
 ```
 
 ## Usage
@@ -35,6 +37,10 @@ aimem wake-up
 aimem search "hybrid search"
 aimem mine /path/to/project --no-embed
 ```
+
+## MCP
+
+Run `aimem --mcp` to start the server. Update clients that launch `aimem-mcp` to use command `aimem` and arguments `["--mcp"]`. The server accepts `--db-path` and continues to honor `AIMEM_DB_PATH`. [MCP tools and examples](https://github.com/v1cc0/aimem/blob/main/README.md#mcp)
 
 ## Remote embedding
 

@@ -4,15 +4,13 @@
 
 [![crates.io: aimem-core](https://img.shields.io/crates/v/aimem-core)](https://crates.io/crates/aimem-core)
 [![crates.io: aimem-cli](https://img.shields.io/crates/v/aimem-cli)](https://crates.io/crates/aimem-cli)
-[![crates.io: aimem-mcp](https://img.shields.io/crates/v/aimem-mcp)](https://crates.io/crates/aimem-mcp)
 
 AiMem は AI エージェント向けの Rust-first ローカルメモリ基盤です。
 
 長期記憶を単一の Turso データベースに保存し、以下を提供します：
 
 - `aimem-core` — 保存、マイニング、検索、メモリレイヤー、知識グラフ
-- `aimem` — CLI
-- `aimem-mcp` — stdio MCP サーバー
+- `aimem` — CLI と stdio MCP サーバー
 
 ## 0.5.0 への更新：破壊的変更
 
@@ -29,7 +27,7 @@ AiMem は AI エージェント向けの Rust-first ローカルメモリ基盤�
 crates/
 ├── aimem-core/
 ├── aimem-cli/
-└── aimem-mcp/
+└── aimem-bench/
 ```
 
 ## Highlights
@@ -89,16 +87,10 @@ AiMem は embedding profile metadata を store に記録し、mixed store を拒
 
 ソースからのビルドには Rust 1.95 以降が必要です。
 
-CLI:
+このリポジトリから CLI と MCP サーバーをインストールします。
 
 ```bash
-cargo install aimem-cli
-```
-
-MCP server:
-
-```bash
-cargo install aimem-mcp
+cargo install --path crates/aimem-cli --locked
 ```
 
 Library:
@@ -192,8 +184,10 @@ Useful notes:
 ## MCP
 
 ```bash
-aimem-mcp
+aimem --mcp
 ```
+
+MCP クライアントのコマンドを `aimem-mcp` から `aimem` に変更し、引数を `["--mcp"]` に設定してください。データベースを指定する場合は `--db-path /path/to/aimem.db` を追加できます。既存の `AIMEM_DB_PATH` 設定も使えます。
 
 Current tools:
 

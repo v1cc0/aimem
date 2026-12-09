@@ -12,12 +12,15 @@ use anyhow::{Context, Result};
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 use tracing_subscriber::EnvFilter;
 
+mod mcp;
+
 #[derive(Debug, Parser)]
 #[command(
     name = "aimem",
     version,
     about = "AiMem — give your AI a memory.",
-    arg_required_else_help = true
+    arg_required_else_help = true,
+    subcommand_negates_reqs = true
 )]
 struct Cli {
     #[arg(
@@ -37,8 +40,12 @@ struct Cli {
     )]
     verbose: u8,
 
+    /// Start the MCP server over stdio.
+    #[arg(long, required = true)]
+    mcp: bool,
+
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -127,7 +134,6 @@ struct WakeUpArgs {
 
 struct RuntimeContext {
     cfg: Config,
-    db_path: PathBuf,
     db: AimemDb,
 }
 
@@ -143,16 +149,29 @@ async fn run() -> Result<()> {
     let Cli {
         db_path,
         verbose,
+        mcp,
         command,
     } = Cli::parse();
 
+    if mcp && command.is_some() {
+        use clap::{CommandFactory, error::ErrorKind};
+        Cli::command()
+            .error(
+                ErrorKind::ArgumentConflict,
+                "--mcp cannot be combined with a subcommand",
+            )
+            .exit();
+    }
+
     init_tracing(verbose)?;
+    let runtime = load_runtime(db_path.as_deref()).await?;
 
     match command {
-        Command::Mine(args) => cmd_mine(db_path.as_deref(), args).await,
-        Command::Search(args) => cmd_search(db_path.as_deref(), args).await,
-        Command::WakeUp(args) => cmd_wake_up(db_path.as_deref(), args).await,
-        Command::Status => cmd_status(db_path.as_deref()).await,
+        Some(Command::Mine(args)) => cmd_mine(runtime, args).await,
+        Some(Command::Search(args)) => cmd_search(runtime, args).await,
+        Some(Command::WakeUp(args)) => cmd_wake_up(runtime, args).await,
+        Some(Command::Status) => cmd_status(runtime).await,
+        None => mcp::run(runtime.db, runtime.cfg.db_path).await,
     }
 }
 
@@ -171,6 +190,7 @@ fn init_tracing(verbose: u8) -> Result<()> {
         .with_env_filter(filter)
         .with_target(false)
         .without_time()
+        .with_writer(std::io::stderr)
         .try_init()
         .map_err(|err| anyhow::anyhow!("failed to initialize tracing subscriber: {err}"))?;
 
@@ -189,8 +209,7 @@ fn load_embedder(gemini_key: Option<&str>) -> Result<Arc<dyn Embedder>> {
     }
 }
 
-async fn cmd_mine(db_path: Option<&Path>, args: MineArgs) -> Result<()> {
-    let runtime = load_runtime(db_path).await?;
+async fn cmd_mine(runtime: RuntimeContext, args: MineArgs) -> Result<()> {
     let embedder = if args.no_embed {
         None
     } else {
@@ -213,7 +232,7 @@ async fn cmd_mine(db_path: Option<&Path>, args: MineArgs) -> Result<()> {
                     format!("failed to mine project directory {}", args.dir.display())
                 })?;
 
-            print_project_summary(&runtime.db_path, &args, &stats);
+            print_project_summary(&runtime.cfg.db_path, &args, &stats);
         }
         MineMode::Convos => {
             let wing = args
@@ -238,15 +257,14 @@ async fn cmd_mine(db_path: Option<&Path>, args: MineArgs) -> Result<()> {
                     )
                 })?;
 
-            print_convo_summary(&runtime.db_path, &args, &wing, &stats);
+            print_convo_summary(&runtime.cfg.db_path, &args, &wing, &stats);
         }
     }
 
     Ok(())
 }
 
-async fn cmd_search(db_path: Option<&Path>, args: SearchArgs) -> Result<()> {
-    let runtime = load_runtime(db_path).await?;
+async fn cmd_search(runtime: RuntimeContext, args: SearchArgs) -> Result<()> {
     let keyword_searcher = Searcher::keyword_only(runtime.db.clone());
     let keyword_results = keyword_searcher
         .keyword_fallback_search(
@@ -293,16 +311,14 @@ async fn cmd_search(db_path: Option<&Path>, args: SearchArgs) -> Result<()> {
     Ok(())
 }
 
-async fn cmd_wake_up(db_path: Option<&Path>, args: WakeUpArgs) -> Result<()> {
-    let runtime = load_runtime(db_path).await?;
+async fn cmd_wake_up(runtime: RuntimeContext, args: WakeUpArgs) -> Result<()> {
     let l0 = l0_render(&runtime.cfg.identity_path).await;
     let l1 = l1_generate(&runtime.db, args.wing.as_deref()).await?;
     println!("{l0}\n\n{l1}");
     Ok(())
 }
 
-async fn cmd_status(db_path: Option<&Path>) -> Result<()> {
-    let runtime = load_runtime(db_path).await?;
+async fn cmd_status(runtime: RuntimeContext) -> Result<()> {
     let total_drawers = runtime.db.drawer_count().await?;
     let (wings, rooms) = runtime.db.taxonomy().await?;
     let embedding_profile = runtime.db.embedding_profile().await?;
@@ -318,7 +334,7 @@ async fn cmd_status(db_path: Option<&Path>) -> Result<()> {
     let mut out = String::new();
     writeln!(&mut out, "AiMem status")?;
     writeln!(&mut out, "=============")?;
-    writeln!(&mut out, "db: {}", runtime.db_path.display())?;
+    writeln!(&mut out, "db: {}", runtime.cfg.db_path.display())?;
     writeln!(&mut out, "drawers: {total_drawers}")?;
     match (
         embedding_profile.provider.as_deref(),
@@ -360,26 +376,15 @@ async fn cmd_status(db_path: Option<&Path>) -> Result<()> {
 
 async fn load_runtime(db_path: Option<&Path>) -> Result<RuntimeContext> {
     let mut cfg = Config::load().context("failed to load config")?;
-    let resolved_db_path = resolve_db_path(&cfg, db_path);
-    cfg.db_path = resolved_db_path.clone();
-
-    let db = AimemDb::open(&resolved_db_path)
-        .await
-        .with_context(|| format!("failed to open AiMem DB at {}", resolved_db_path.display()))?;
-
-    Ok(RuntimeContext {
-        cfg,
-        db_path: resolved_db_path,
-        db,
-    })
-}
-
-fn resolve_db_path(cfg: &Config, db_path: Option<&Path>) -> PathBuf {
     if let Some(path) = db_path {
-        return expand_home(path);
+        cfg.db_path = expand_home(path);
     }
 
-    cfg.db_path.clone()
+    let db = AimemDb::open(&cfg.db_path)
+        .await
+        .with_context(|| format!("failed to open AiMem DB at {}", cfg.db_path.display()))?;
+
+    Ok(RuntimeContext { cfg, db })
 }
 
 fn expand_home(path: &Path) -> PathBuf {
@@ -530,7 +535,7 @@ mod tests {
     fn parses_search_command() {
         let cli = Cli::parse_from(["aimem", "search", "vector distance", "--wing", "core"]);
         match cli.command {
-            Command::Search(args) => {
+            Some(Command::Search(args)) => {
                 assert_eq!(args.query, "vector distance");
                 assert_eq!(args.wing.as_deref(), Some("core"));
                 assert_eq!(args.results, 5);
@@ -553,7 +558,7 @@ mod tests {
         ]);
 
         match cli.command {
-            Command::Mine(args) => {
+            Some(Command::Mine(args)) => {
                 assert_eq!(args.mode, MineMode::Convos);
                 assert_eq!(args.room, "decisions");
                 assert!(args.no_embed);

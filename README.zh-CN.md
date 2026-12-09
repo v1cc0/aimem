@@ -4,15 +4,13 @@
 
 [![crates.io: aimem-core](https://img.shields.io/crates/v/aimem-core)](https://crates.io/crates/aimem-core)
 [![crates.io: aimem-cli](https://img.shields.io/crates/v/aimem-cli)](https://crates.io/crates/aimem-cli)
-[![crates.io: aimem-mcp](https://img.shields.io/crates/v/aimem-mcp)](https://crates.io/crates/aimem-mcp)
 
 AiMem 是面向 AI agent 的 Rust-first 本地记忆基础设施。
 
 它把长期记忆存进一个 Turso 数据库，并提供：
 
 - `aimem-core` — 存储、挖掘、搜索、memory layers、知识图谱
-- `aimem` — CLI
-- `aimem-mcp` — stdio MCP server
+- `aimem` 命令行工具和 stdio MCP 服务
 
 ## 0.5.0 升级：破坏性变更
 
@@ -29,7 +27,7 @@ AiMem 是面向 AI agent 的 Rust-first 本地记忆基础设施。
 crates/
 ├── aimem-core/
 ├── aimem-cli/
-└── aimem-mcp/
+└── aimem-bench/
 ```
 
 ## 核心特点
@@ -89,16 +87,10 @@ AiMem 会把 embedding profile 元数据写入 store，并拒绝混用不同 emb
 
 从源码构建需要 Rust 1.95 或更新版本。
 
-CLI：
+从当前仓库安装命令行工具和 MCP 服务。
 
 ```bash
-cargo install aimem-cli
-```
-
-MCP server：
-
-```bash
-cargo install aimem-mcp
+cargo install --path crates/aimem-cli --locked
 ```
 
 Library：
@@ -192,8 +184,10 @@ aimem mine /path/to/project --no-embed
 ## MCP
 
 ```bash
-aimem-mcp
+aimem --mcp
 ```
+
+将 MCP 客户端中原来的 `aimem-mcp` 命令改为 `aimem`，参数设为 `["--mcp"]`。需要指定数据库时，可加上 `--db-path /path/to/aimem.db`。现有的 `AIMEM_DB_PATH` 设置仍然有效。
 
 当前工具：
 

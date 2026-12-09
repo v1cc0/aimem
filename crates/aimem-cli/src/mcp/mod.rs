@@ -4,13 +4,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use aimem_core::{
-    AimemDb, Config, Drawer, Embedder, HybridSearchResult, LocalEmbedder, SearchResult, Searcher,
+    AimemDb, Drawer, Embedder, HybridSearchResult, LocalEmbedder, SearchResult, Searcher,
 };
 use anyhow::{Context, Result};
 use chrono::Utc;
 use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
-use tracing_subscriber::EnvFilter;
 
 mod codex;
 use codex::*;
@@ -19,43 +18,21 @@ const AIMEM_PROTOCOL: &str = "IMPORTANT — AiMem Memory Protocol:\n1. ON WAKE-U
 
 const AAAK_SPEC: &str = "AAAK is AiMem's compressed memory dialect.\n- ENTITIES: short uppercase codes\n- EMOTIONS: *markers* inline\n- STRUCTURE: compact pipe-separated fields\n- DATES: ISO-8601\nRead it naturally; write it tightly.";
 
-#[derive(Clone)]
 struct ServerState {
-    cfg: Config,
     db: AimemDb,
-    embedder: Arc<Mutex<Option<Arc<dyn Embedder>>>>,
+    db_path: PathBuf,
+    embedder: Mutex<Option<Arc<dyn Embedder>>>,
     embedder_loading_enabled: bool,
 }
 
 impl ServerState {
-    async fn new() -> Result<Self> {
-        let cfg = Config::load().context("failed to load config")?;
-        Self::from_paths(cfg.db_path.clone(), cfg.identity_path.clone()).await
-    }
-
-    async fn from_paths(db_path: PathBuf, identity_path: PathBuf) -> Result<Self> {
-        Self::from_paths_with_options(db_path, identity_path, true).await
-    }
-
-    async fn from_paths_with_options(
-        db_path: PathBuf,
-        identity_path: PathBuf,
-        embedder_loading_enabled: bool,
-    ) -> Result<Self> {
-        let mut cfg = Config::default();
-        cfg.db_path = db_path;
-        cfg.identity_path = identity_path;
-
-        let db = AimemDb::open(&cfg.db_path)
-            .await
-            .with_context(|| format!("failed to open AiMem DB at {}", cfg.db_path.display()))?;
-
-        Ok(Self {
-            cfg,
+    fn new(db: AimemDb, db_path: PathBuf, embedder_loading_enabled: bool) -> Self {
+        Self {
             db,
-            embedder: Arc::new(Mutex::new(None)),
+            db_path,
+            embedder: Mutex::new(None),
             embedder_loading_enabled,
-        })
+        }
     }
 
     async fn tool_status(&self) -> Result<Value> {
@@ -72,7 +49,7 @@ impl ServerState {
                 "model": embedding_profile.model,
                 "dimension": embedding_profile.dimension,
             },
-            "db_path": self.cfg.db_path.display().to_string(),
+            "db_path": self.db_path.display().to_string(),
             "protocol": AIMEM_PROTOCOL,
             "aaak_dialect": AAAK_SPEC,
         }))
@@ -653,28 +630,8 @@ impl ServerState {
     }
 }
 
-fn init_tracing() -> Result<()> {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn"));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_target(false)
-        .without_time()
-        .try_init()
-        .map_err(|err| anyhow::anyhow!("failed to initialize tracing subscriber: {err}"))?;
-    Ok(())
-}
-
-#[tokio::main]
-async fn main() {
-    if let Err(err) = run().await {
-        eprintln!("error: {err:#}");
-        std::process::exit(1);
-    }
-}
-
-async fn run() -> Result<()> {
-    init_tracing()?;
-    let state = ServerState::new().await?;
+pub(super) async fn run(db: AimemDb, db_path: PathBuf) -> Result<()> {
+    let state = ServerState::new(db, db_path, true);
 
     let stdin = io::stdin();
     let mut lines = io::BufReader::new(stdin).lines();
@@ -1250,23 +1207,12 @@ fn error_response(id: Value, code: i64, message: &str) -> Value {
 mod tests {
     use super::*;
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn test_paths(name: &str) -> (PathBuf, PathBuf) {
-        let suffix = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("time went backwards")
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("aimem-mcp-{name}-{suffix}"));
-        fs::create_dir_all(&dir).expect("failed to create temp dir");
-        (dir.join("aimem.db"), dir.join("identity.txt"))
-    }
-
-    async fn test_state(name: &str) -> ServerState {
-        let (db_path, identity_path) = test_paths(name);
-        ServerState::from_paths_with_options(db_path, identity_path, false)
+    async fn test_state() -> ServerState {
+        let db = AimemDb::memory()
             .await
-            .expect("failed to build test state")
+            .expect("failed to open test database");
+        ServerState::new(db, PathBuf::from(":memory:"), false)
     }
 
     async fn seed_drawer(state: &ServerState) -> String {
@@ -1309,7 +1255,7 @@ mod tests {
 
     #[tokio::test]
     async fn initialize_returns_capabilities() {
-        let state = test_state("initialize").await;
+        let state = test_state().await;
         let request = json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} });
         let response = handle_request(&state, &request)
             .await
@@ -1321,7 +1267,7 @@ mod tests {
 
     #[tokio::test]
     async fn tools_list_exposes_read_and_write_tools() {
-        let state = test_state("tools-list").await;
+        let state = test_state().await;
         let request = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} });
         let response = handle_request(&state, &request)
             .await
@@ -1350,7 +1296,7 @@ mod tests {
 
     #[tokio::test]
     async fn search_tool_returns_keyword_results() {
-        let state = test_state("search").await;
+        let state = test_state().await;
         seed_drawer(&state).await;
 
         let parsed = call_tool(
@@ -1370,7 +1316,7 @@ mod tests {
 
     #[tokio::test]
     async fn status_tool_reports_counts() {
-        let state = test_state("status").await;
+        let state = test_state().await;
         seed_drawer(&state).await;
 
         let parsed = call_tool(&state, "aimem_status", json!({})).await;
@@ -1385,7 +1331,7 @@ mod tests {
 
     #[tokio::test]
     async fn check_duplicate_reports_exact_match() {
-        let state = test_state("duplicate").await;
+        let state = test_state().await;
         seed_drawer(&state).await;
 
         let parsed = call_tool(
@@ -1407,7 +1353,7 @@ mod tests {
 
     #[tokio::test]
     async fn add_drawer_writes_new_content() {
-        let state = test_state("add").await;
+        let state = test_state().await;
 
         let parsed = call_tool(
             &state,
@@ -1428,7 +1374,7 @@ mod tests {
 
     #[tokio::test]
     async fn codex_record_repo_upserts_profile() {
-        let state = test_state("codex-repo").await;
+        let state = test_state().await;
 
         let first = call_tool(
             &state,
@@ -1466,9 +1412,9 @@ mod tests {
 
     #[tokio::test]
     async fn codex_record_repo_detects_conservative_repo_profile() {
-        let state = test_state("codex-repo-detect").await;
-        let (db_path, _) = test_paths("codex-repo-detect-fixture");
-        let root = db_path.parent().expect("temp dir").join("repo");
+        let state = test_state().await;
+        let temp = tempfile::tempdir().expect("failed to create temp dir");
+        let root = temp.path().join("repo");
         fs::create_dir_all(root.join(".git").join("refs").join("heads")).expect("create git dirs");
         fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").expect("write manifest");
         fs::write(root.join(".git").join("HEAD"), "ref: refs/heads/main\n").expect("write head");
@@ -1500,7 +1446,7 @@ mod tests {
     }
     #[tokio::test]
     async fn codex_record_and_search_experience() {
-        let state = test_state("codex-experience").await;
+        let state = test_state().await;
 
         let recorded = call_tool(
             &state,
@@ -1548,7 +1494,7 @@ mod tests {
 
     #[tokio::test]
     async fn codex_record_experience_deduplicates_by_stable_fingerprint() {
-        let state = test_state("codex-dedupe").await;
+        let state = test_state().await;
         let args = json!({
             "repo_path": "/tmp/aimem",
             "language": "rust",
@@ -1569,7 +1515,7 @@ mod tests {
     }
     #[tokio::test]
     async fn codex_context_returns_profile_and_relevant_experience() {
-        let state = test_state("codex-context").await;
+        let state = test_state().await;
 
         call_tool(
             &state,
@@ -1622,7 +1568,7 @@ mod tests {
 
     #[tokio::test]
     async fn codex_record_command_is_searchable() {
-        let state = test_state("codex-command").await;
+        let state = test_state().await;
 
         let recorded = call_tool(
             &state,
@@ -1663,7 +1609,7 @@ mod tests {
 
     #[tokio::test]
     async fn codex_record_round_summary_is_searchable() {
-        let state = test_state("codex-round").await;
+        let state = test_state().await;
 
         let recorded = call_tool(
             &state,
@@ -1672,8 +1618,8 @@ mod tests {
                 "repo_path": "/tmp/aimem",
                 "language": "rust",
                 "summary": "Implemented private MCP command and round summary tools.",
-                "changed_files": ["crates/aimem-mcp/src/main.rs"],
-                "commands": ["cargo test -p aimem-mcp"],
+                "changed_files": ["crates/aimem-cli/src/mcp/mod.rs"],
+                "commands": ["cargo test -p aimem-cli"],
                 "next_steps": ["Add smoke-test examples"]
             }),
         )
@@ -1701,7 +1647,7 @@ mod tests {
 
     #[tokio::test]
     async fn codex_command_fingerprint_skips_replay_but_records_changed_result() {
-        let state = test_state("codex-command-fingerprint").await;
+        let state = test_state().await;
         let base = json!({
             "repo_path": "/tmp/aimem",
             "language": "rust",
@@ -1731,7 +1677,7 @@ mod tests {
 
     #[tokio::test]
     async fn codex_round_summary_fingerprint_skips_replay_but_records_changed_summary() {
-        let state = test_state("codex-round-fingerprint").await;
+        let state = test_state().await;
         let base = json!({
             "repo_path": "/tmp/aimem",
             "language": "rust",
@@ -1758,7 +1704,7 @@ mod tests {
     }
     #[tokio::test]
     async fn codex_context_ranks_same_repo_and_incidents_first() {
-        let state = test_state("codex-rank").await;
+        let state = test_state().await;
 
         call_tool(
             &state,
@@ -1840,7 +1786,7 @@ mod tests {
 
     #[tokio::test]
     async fn codex_delete_experience_removes_card() {
-        let state = test_state("codex-delete").await;
+        let state = test_state().await;
 
         let recorded = call_tool(
             &state,
@@ -1867,7 +1813,7 @@ mod tests {
     }
     #[tokio::test]
     async fn delete_drawer_removes_existing_row() {
-        let state = test_state("delete").await;
+        let state = test_state().await;
         let drawer_id = seed_drawer(&state).await;
 
         let parsed = call_tool(

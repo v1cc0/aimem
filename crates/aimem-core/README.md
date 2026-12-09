@@ -17,7 +17,7 @@ It provides:
 - Unicode/CJK/Kana-aware keyword fallback for Chinese and Japanese retrieval
 - reproducible text and deterministic multimodal truth benchmarks in the repository
 
-CLI lives in `aimem-cli`. MCP server lives in `aimem-mcp`.
+The `aimem-cli` crate provides the CLI and the `aimem --mcp` server.
 
 ## 0.5.0 upgrade: breaking changes
 

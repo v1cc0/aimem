@@ -17,7 +17,7 @@
 - 面向中文 / 日文检索的 Unicode / CJK / Kana keyword fallback
 - 仓库内可复现的文本与确定性多模态 truth benchmark
 
-CLI 在 `aimem-cli`，MCP server 在 `aimem-mcp`。
+`aimem-cli` 提供命令行工具和 `aimem --mcp` 服务。
 
 ## 0.5.0 升级：破坏性变更
 

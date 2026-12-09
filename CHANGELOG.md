@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- The `aimem` binary now runs the stdio MCP server with `--mcp`. Update clients that launch `aimem-mcp` to use command `aimem` with args `["--mcp"]`. The server also accepts `--db-path` and continues to honor `AIMEM_DB_PATH`.
+
 ## [0.5.0] - 2026-10-25
 
 ### Breaking changes

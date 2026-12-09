@@ -2,7 +2,7 @@
 
 **Language / 语言 / 言語:** [English](https://github.com/v1cc0/aimem/blob/main/crates/aimem-cli/README.md) | [简体中文](https://github.com/v1cc0/aimem/blob/main/crates/aimem-cli/README.zh-CN.md) | 日本語
 
-`aimem-cli` は AiMem の `aimem` コマンドラインフロントエンドです。
+`aimem-cli` は `aimem` コマンドラインと stdio MCP サーバーを提供します。
 
 ## 0.5.0 への更新：破壊的変更
 
@@ -23,8 +23,10 @@
 
 ## インストール
 
+リポジトリのルートで実行します。
+
 ```bash
-cargo install aimem-cli
+cargo install --path crates/aimem-cli --locked
 ```
 
 ## 利用例
@@ -35,6 +37,10 @@ aimem wake-up
 aimem search "hybrid search"
 aimem mine /path/to/project --no-embed
 ```
+
+## MCP
+
+`aimem --mcp` でサーバーを起動します。クライアントのコマンドを `aimem-mcp` から `aimem` に変更し、引数を `["--mcp"]` に設定してください。`--db-path` と `AIMEM_DB_PATH` でデータベースを指定できます。[MCP ツールと使用例](https://github.com/v1cc0/aimem/blob/main/README.ja.md#mcp)
 
 ## Remote embedding
 
