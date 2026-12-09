@@ -1,142 +1,95 @@
 # AiMem
 
-**[English](https://github.com/v1cc0/aimem/blob/main/README.md) | 简体中文 | [日本語](https://github.com/v1cc0/aimem/blob/main/README.ja.md)**
+[English](README.md) | **简体中文** | [日本語](README.ja.md)
 
 [![crates.io: aimem-core](https://img.shields.io/crates/v/aimem-core)](https://crates.io/crates/aimem-core)
 [![crates.io: aimem-cli](https://img.shields.io/crates/v/aimem-cli)](https://crates.io/crates/aimem-cli)
 
-AiMem 是面向 AI agent 的 Rust-first 本地记忆基础设施。
-
-它把长期记忆存进一个 Turso 数据库，并提供：
-
-- `aimem-core` — 存储、挖掘、搜索、memory layers、知识图谱
-- `aimem` 命令行工具和 stdio MCP 服务
-
-## 0.5.0 升级：破坏性变更
-
-- **默认向量模型已更换：** 本地 MiniLM `384d` / fastembed 改为 EmbeddingGemma 2 ONNX Q8 `768d`。旧向量和远程 Gemini 向量均不能与新模型共用向量库。先停止写入并备份旧数据库及其 WAL sidecar，再从原始文本向独立数据库重新生成向量；不要修改已有 profile 绕过检查，不提供自动向量转换。
-- **最低要求 Rust 1.95。** 首次本地运行下载约 314 MB 权重及分词器，之后可使用缓存离线运行。
-- **Turso 升至 0.8.3：** 下游应用若直接依赖 Turso，应统一版本，避免类型不兼容或 native 符号重复。
-- **Rust API：** 将 `EmbedError::Fastembed` 的匹配改为 `EmbedError::Local`；本地 provider/model/dimension 常量已改变，手动生成检索向量请使用 `embed_query`。
-
-[完整发布说明与迁移步骤](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md).
-
-## 工作区结构
-
-```text
-crates/
-├── aimem-core/
-├── aimem-cli/
-└── aimem-bench/
-```
-
-## 核心特点
-
-- 单一本地 Turso DB 文件：`~/.aimem/aimem.db`
-- 文件型 store 使用 Turso multiprocess WAL 协调，旁边可能出现 `.db-wal` / `.db-tshm` sidecar
-- hybrid 关键词 + 向量检索
-- 不使用 embedding 时的 CJK / 日文 keyword fallback
-- 可复现 memory benchmark
-- 项目挖掘与会话导入
-- 4 层 wake-up memory stack
-- 多模态内容模型
-- 默认本地 embedder
-- 可选远程 Gemini embedding
-- 面向 agent tooling 的 MCP 接入
-- 基于本地 AiMem DB 的私有 Codex 编码经验工具
-- 仓库内不依赖 Python runtime
-
-## Embedding 模式
-
-### Local
-
-- `LocalEmbedder`
-- 基于 ONNX Runtime 的 [`onnx-community/embeddinggemma-2-ONNX`](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX)，使用 Q8 文本模型，输出归一化的 `768d` 向量
-- 首次运行下载约 314 MB 权重及分词器到 Hugging Face 缓存（支持 `HF_HOME` / `HF_HUB_CACHE`）；缓存完整后可离线运行
-- 当前本地接口只处理文本，多媒体输入沿用提取文本的行为；最多保留 8,192 个 token
-- 文档与查询的检索前缀由 `embed` / `embed_one` 与 `embed_query` 自动添加；`Searcher` 使用查询接口
-- 默认推荐
-- embedding 在本地生成
-
-### Remote
-
-- `Gemini2Embedder`
-- 显式 opt-in
-- 只发送你显式提供的数据
-
-重要安全边界：
-
-- URI-only 的多媒体 part **不会**自动读取本地文件再上传。
-- Remote embedding 只接受显式文本、data URI 或 raw bytes。
-
-## Store 兼容性保护
-
-AiMem 会把 embedding profile 元数据写入 store，并拒绝混用不同 embedding store。
-
-写入和语义查询会检查：
-
-- provider
-- model
-- dimension
-
-旧版 MiniLM 的 `384d` 向量不能与新的本地 `768d` 向量混用；本地 EmbeddingGemma 2 与远程 Gemini 即使同为 `768d` 也不能混用。迁移时请从保留的原始文本重新建立独立数据库，旧库不会自动转换或删除。
-
-对于附件类写入，AiMem 可以通过 `MemoryStack::file_drawers_with_ids(...)` 批量提交调用方提供的 stable-ID drawers。下游应用可以把同一个文件的 summary + chunk drawers 合并到一次 embedding 调用，并在重试时先跳过已写入的 ID。
+AiMem 为 AI 助手提供可搜索的本地记忆。它用 Turso 数据库存储项目笔记、对话和知识图谱。你可以在终端运行 `aimem`，让 MCP 客户端启动它，也可以在 Rust 应用中使用 `aimem-core` 库。
 
 ## 安装
 
-从源码构建需要 Rust 1.95 或更新版本。
-
-从当前仓库安装命令行工具和 MCP 服务。
+通过 Cargo 构建需要 Rust 1.95 或更新版本。一条命令即可从 crates.io 安装命令行工具和 MCP 服务。
 
 ```bash
-cargo install --path crates/aimem-cli --locked
-```
-
-Library：
-
-```bash
-cargo add aimem-core
+cargo install aimem-cli --version 0.5.2 --locked
 ```
 
 ## 快速开始
 
-创建一个极小的项目配置：
+在要导入的项目根目录保存以下配置，文件名为 `aimem.yaml`。项目中需要有可导入的文本，例如一份说明为什么选用 Turso 的笔记。
 
 ```yaml
-# aimem.yaml
 wing: demo_app
 rooms:
   - name: backend
-    description: backend code and docs
-    keywords: [router, handler, database, rust]
-  - name: decisions
-    description: architecture and tradeoffs
-    keywords: [decided, chose, tradeoff, because]
+    description: Backend code and design decisions
+    keywords: [router, database, turso]
 ```
 
-把项目挖进本地记忆：
+导入项目并搜索。加上 `--no-embed` 后，导入只建立文本索引，省去下载模型的步骤。
 
 ```bash
 aimem mine /path/to/project --no-embed
-```
-
-查询已存内容：
-
-```bash
 aimem status
-aimem search "why did we choose Turso?"
+aimem search "Turso"
 aimem wake-up
 ```
 
-启用 remote embedding：
+`aimem status` 显示数据库路径、记录数量和向量模型配置。`aimem wake-up` 输出身份信息和记忆摘要。导入对话记录时，运行 `aimem mine /path/to/exports --mode convos --no-embed`。
 
-```bash
-export GEMINI_API_KEY=...
-aimem search "why did we choose Turso?" --gemini-key "$GEMINI_API_KEY"
+## MCP
+
+运行 `aimem --mcp` 可启动通过标准输入输出通信的 MCP 服务。如果客户端使用 `mcpServers` 配置，请加入以下条目。
+
+```json
+{
+  "mcpServers": {
+    "aimem": {
+      "command": "aimem",
+      "args": ["--mcp"]
+    }
+  }
+}
 ```
 
-## 最小 Rust 例子
+如果客户端原来启动的是 `aimem-mcp`，把命令改为 `aimem`，并加入 `--mcp` 参数。可以继续使用原来的数据库路径。要显式指定数据库，可在参数数组中加入 `"--db-path", "/path/to/aimem.db"`，也可以设置 `AIMEM_DB_PATH`。
+
+### 工具
+
+- `aimem_status`, `aimem_list_wings`, `aimem_list_rooms`, `aimem_get_taxonomy`, `aimem_get_aaak_spec`
+- `aimem_search`, `aimem_check_duplicate`, `aimem_add_drawer`, `aimem_delete_drawer`
+- `codex_record_repo`, `codex_record_experience`, `codex_record_command`, `codex_record_round_summary`, `codex_search_experience`, `codex_context`, `codex_delete_experience`
+
+`codex_*` 工具用于存取你主动提交的仓库笔记、测试结果和开发经验。`codex_record_repo` 可以查看指定仓库内已知的项目清单文件和 Git 元数据。[MCP 冒烟测试](docs/private-codex-mcp-smoke-test.md)
+
+## 搜索和向量模型
+
+- **默认在本地生成向量。** 语义搜索使用 [EmbeddingGemma 2 ONNX Q8](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX)，生成归一化的 768 维向量。首次使用会下载约 314 MB 的模型权重及分词器，之后可使用缓存离线运行。本地模型处理文本，最多保留 8,192 个词元。
+- **支持关键词搜索。** 只导入文本的记录也能搜索。向量模型可用时，AiMem 会合并关键词和向量搜索结果。关键词回退支持中文和日文。
+- **可选远程向量模型。** 运行 `aimem mine` 或 `aimem search` 时，可以设置 `GEMINI_API_KEY` 或传入 `--gemini-key` 来使用 Gemini。Rust 接口支持将显式传入的文本、数据 URI 和原始字节交给远程模型。单独传入文件 URI 不会上传文件。
+
+## 配置
+
+| 配置项 | 默认值或用途 |
+| --- | --- |
+| `AIMEM_DB_PATH` | 数据库路径，默认为 `~/.aimem/aimem.db`。Turso 可能在同一目录创建 `.db-wal` 和 `.db-tshm` 文件。 |
+| `AIMEM_IDENTITY_PATH` | 身份信息文件，默认为 `~/.aimem/identity.txt`。 |
+| `GEMINI_API_KEY` | 为命令行导入和搜索启用远程向量模型。 |
+| `HF_HOME`、`HF_HUB_CACHE` | 设置 Hugging Face 模型缓存的位置。 |
+
+## 升级到 0.5.2
+
+- `aimem-cli` 已包含 MCP 服务。原来使用独立命令的客户端请按上面的配置更新。
+- AiMem 使用 Turso `0.9.0-pre.9`，其中包含全文索引的编译修复。如果你的 Rust 应用也直接依赖 Turso，请统一依赖版本。
+- 从使用 MiniLM 的版本升级时，请先停止写入并备份数据库及其 WAL 附属文件，再将原始文本导入一个独立数据库，以生成 EmbeddingGemma 2 向量。每个数据库使用一组固定的向量服务、模型和维度。[发布说明](https://github.com/v1cc0/aimem/releases/tag/v0.5.2) · [0.5.0 迁移说明](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md)
+
+## Rust 库
+
+```bash
+cargo add aimem-core@0.5.2 anyhow
+cargo add tokio --features macros,rt-multi-thread
+```
 
 ```rust
 use aimem_core::prelude::*;
@@ -144,92 +97,25 @@ use aimem_core::prelude::*;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let db = AimemDb::open("./aimem.db").await?;
-
     let drawer = Drawer::new(
         "drawer_demo_001",
         "demo_app",
         "backend",
         "We chose Turso so storage and retrieval stay local.",
         "example",
-    )
-    .with_source_file("DECISIONS.md");
+    );
 
     db.insert_drawer(&drawer, None).await?;
-
     let hits = Searcher::keyword_only(db)
         .keyword_search("Turso", Some("demo_app"), None, 5)
         .await?;
-
     println!("hits = {}", hits.len());
     Ok(())
 }
 ```
 
-## CLI
+库还支持混合搜索、知识图谱，以及通过 `MemoryStack::file_drawers_with_ids` 批量保存相关记录。[库使用指南](crates/aimem-core/README.zh-CN.md) · [CLI 使用指南](crates/aimem-cli/README.zh-CN.md) · [基准测试](benchmarks/BENCHMARKS.md)
 
-```bash
-aimem status
-aimem wake-up
-aimem search "hybrid search"
-aimem mine /path/to/project --no-embed
-```
+## 许可证
 
-补充说明：
-
-- `aimem status` 会显示 DB 中当前的 embedding profile。
-- `aimem search` / `aimem mine` 可通过 `--gemini-key` 或 `GEMINI_API_KEY` 启用 opt-in remote embedding。
-- 当 embedder 可用时，`aimem search` 会走 hybrid 关键词 + 向量排序。
-- 项目挖掘要求目标项目根目录存在 `aimem.yaml`。
-
-## MCP
-
-```bash
-aimem --mcp
-```
-
-将 MCP 客户端中原来的 `aimem-mcp` 命令改为 `aimem`，参数设为 `["--mcp"]`。需要指定数据库时，可加上 `--db-path /path/to/aimem.db`。现有的 `AIMEM_DB_PATH` 设置仍然有效。
-
-当前工具：
-
-- `aimem_status`
-- `aimem_list_wings`
-- `aimem_list_rooms`
-- `aimem_get_taxonomy`
-- `aimem_get_aaak_spec`
-- `aimem_search`
-- `aimem_check_duplicate`
-- `aimem_add_drawer`
-- `aimem_delete_drawer`
-- `codex_record_repo`
-- `codex_record_experience`
-- `codex_record_command`
-- `codex_record_round_summary`
-- `codex_delete_experience`
-- `codex_search_experience`
-- `codex_context`
-
-`aimem_status` 也会返回当前 embedding profile。
-
-`codex_*` 工具是面向 Codex 类 agent 的私有、本地编码经验工具。它们把已编辑 repo profile、紧凑可复用 experience card 和任务相关上下文存在同一个 AiMem DB 中。`codex_record_repo` 只围绕显式传入的 `repo_path` 做保守检测：repo root、已知 manifest、可能的 test commands、`.git` HEAD/origin。`codex_record_command` 会记录验证 / 诊断命令；`codex_record_round_summary` 会记录 handoff summary、changed files、commands 和 next steps。`codex_context` 会用同 repo、incident、同 language 和关键词重叠 boost 对相关卡片排序。experience card 使用基于 repo/kind/problem/solution 的稳定指纹做重复检测：完全 replay 会跳过，但 command result 或 round summary 改变会作为新证据卡记录。`codex_delete_experience` 可按 drawer ID 删除私有 Codex 卡片。设计上保持显式：不自动爬取文件系统、不自动导入完整对话 transcript，也不采集 secret。
-
-- Private Codex MCP smoke test: [`docs/private-codex-mcp-smoke-test.md`](https://github.com/v1cc0/aimem/blob/main/docs/private-codex-mcp-smoke-test.md)
-
-## 配置
-
-默认本地路径：
-
-- database: `~/.aimem/aimem.db`
-- identity: `~/.aimem/identity.txt`
-
-环境变量覆盖：
-
-- `AIMEM_DB_PATH`
-- `AIMEM_IDENTITY_PATH`
-- `GEMINI_API_KEY`
-
-## Repository
-
-- repo: `https://github.com/v1cc0/aimem`
-- license: MIT
-- Inspired by https://github.com/milla-jovovich/mempalace
-- 欢迎 issue。AI 生成的 PR 可能会被忽略。
+MIT。项目受 [MemPalace](https://github.com/milla-jovovich/mempalace) 启发。欢迎提交 Issue。AI 生成的 PR 可能会被忽略。

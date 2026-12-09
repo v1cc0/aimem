@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.5.2"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -15,7 +15,7 @@ authors = ["v1cc0 <vc@v1cc0.eu.org>"]
 repository = "https://github.com/v1cc0/aimem"
 
 [workspace.dependencies]
-aimem-core = { version = "0.5.0", path = "crates/aimem-core" }
+aimem-core = { version = "0.5.2", path = "crates/aimem-core" }
 
 # shortcut: use the prerelease for the upstream FTS build fix until a stable release includes it.
 turso = { version = "0.9.0-pre.9", default-features = false, features = ["fts"] }

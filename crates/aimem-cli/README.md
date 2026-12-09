@@ -1,58 +1,44 @@
 # aimem-cli
 
-**Language / 语言 / 言語:** English | [简体中文](https://github.com/v1cc0/aimem/blob/main/crates/aimem-cli/README.zh-CN.md) | [日本語](https://github.com/v1cc0/aimem/blob/main/crates/aimem-cli/README.ja.md)
+**English** | [简体中文](https://github.com/v1cc0/aimem/blob/v0.5.2/crates/aimem-cli/README.zh-CN.md) | [日本語](https://github.com/v1cc0/aimem/blob/v0.5.2/crates/aimem-cli/README.ja.md)
 
-`aimem-cli` provides the `aimem` command-line interface and stdio MCP server.
-
-## 0.5.0 upgrade: breaking changes
-
-- **New embedding model:** local MiniLM `384d` / fastembed is replaced by EmbeddingGemma 2 ONNX Q8 `768d`. Old vectors and remote Gemini vectors cannot share the new model's store. Stop writers, back up the old DB and its WAL sidecars, then re-embed original text into a separate database. Do not relabel stored profiles; there is no automatic vector conversion.
-- **Rust 1.95+** is now required. First local use downloads about 314 MB of weights plus the tokenizer; subsequent runs can use the cache offline.
-- **Turso 0.8.3:** downstream applications using Turso directly should align versions to avoid incompatible types or duplicate native symbols.
-
-[Full release notes and migration instructions](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md).
-
-## What the current CLI supports
-
-- project mining
-- conversation import
-- hybrid keyword + vector search
-- wake-up context generation
-- store status inspection
-- opt-in remote embedding
+The `aimem` binary provides command-line tools and a stdio MCP server for AiMem's local memory database.
 
 ## Install
 
-From the repository root, run:
+Build with Rust 1.95 or newer.
 
 ```bash
-cargo install --path crates/aimem-cli --locked
+cargo install aimem-cli --version 0.5.2 --locked
 ```
 
-## Usage
+## Use the CLI
+
+Create an `aimem.yaml` with a `wing` name in the root of each project you want to import. Use `--no-embed` for text-only import. [Project configuration example](https://github.com/v1cc0/aimem/blob/v0.5.2/README.md#quick-start)
 
 ```bash
-aimem status
-aimem wake-up
-aimem search "hybrid search"
 aimem mine /path/to/project --no-embed
+aimem mine /path/to/exports --mode convos --no-embed
+aimem status
+aimem search "Turso"
+aimem wake-up
 ```
 
-## MCP
+Search combines keyword and vector matches when the embedding model is available. The first local model load downloads about 314 MB of weights plus a tokenizer. To opt in to Gemini for CLI import or search, set `GEMINI_API_KEY` or pass `--gemini-key`.
 
-Run `aimem --mcp` to start the server. Update clients that launch `aimem-mcp` to use command `aimem` and arguments `["--mcp"]`. The server accepts `--db-path` and continues to honor `AIMEM_DB_PATH`. [MCP tools and examples](https://github.com/v1cc0/aimem/blob/main/README.md#mcp)
+## Connect an MCP client
 
-## Remote embedding
+Run `aimem --mcp` for stdio. If your client used `aimem-mcp`, replace its command and add the argument shown below.
 
-```bash
-export GEMINI_API_KEY=...
-aimem search "hybrid search" --gemini-key "$GEMINI_API_KEY"
+```json
+{
+  "command": "aimem",
+  "args": ["--mcp"]
+}
 ```
 
-## Notes
+CLI and MCP use the same database, `~/.aimem/aimem.db` by default. Set `AIMEM_DB_PATH` or pass `--db-path /path/to/aimem.db` to use a different file. [Full MCP configuration and tool list](https://github.com/v1cc0/aimem/blob/v0.5.2/README.md#mcp)
 
-- `aimem status` shows the current embedding profile.
-- `aimem search` and `aimem mine` can use `--gemini-key` or `GEMINI_API_KEY`.
-- `aimem search` uses hybrid keyword + vector ranking when an embedder is available.
-- Keyword-only fallback now includes Unicode/CJK/Kana n-gram scoring for Chinese and Japanese queries.
-- Default DB path is `~/.aimem/aimem.db`; Turso may create `.db-wal` / `.db-tshm` sidecars next to it.
+## Upgrade
+
+Version 0.5.2 ships the MCP server in the `aimem` binary and uses Turso `0.9.0-pre.9` for its full-text search build fix. To upgrade from MiniLM, back up the old database and WAL sidecars, then import the original text into a separate database for the current model. [0.5.0 migration notes](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md)

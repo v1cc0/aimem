@@ -1,71 +1,34 @@
 # aimem-core
 
-**语言 / Language / 言語：** [English](https://github.com/v1cc0/aimem/blob/main/crates/aimem-core/README.md) | 简体中文 | [日本語](https://github.com/v1cc0/aimem/blob/main/crates/aimem-core/README.ja.md)
+**语言 / Language / 言語：** [English](https://github.com/v1cc0/aimem/blob/v0.5.2/crates/aimem-core/README.md) | 简体中文 | [日本語](https://github.com/v1cc0/aimem/blob/v0.5.2/crates/aimem-core/README.ja.md)
 
 `aimem-core` 是 AiMem 的 Rust 核心库。
 
-它提供：
+- 用 Turso 数据库存储记忆，并通过 WAL 协调多进程访问。
+- 导入项目文件和对话，结合关键词与向量搜索。关键词回退支持中文和日文。
+- 提供记忆分层、知识图谱和多模态内容类型。
+- 检查向量服务、模型和维度，防止混用不兼容的向量。
 
-- 基于 Turso 的存储
-- 文件型 store 的 Turso multiprocess WAL 协调（`.db-tshm` sidecar）
-- 项目挖掘与会话导入
-- hybrid 关键词 + 向量检索
-- memory layers / wake-up context
-- 知识图谱
-- embedding profile guard
-- 多模态内容原语
-- 面向中文 / 日文检索的 Unicode / CJK / Kana keyword fallback
-- 仓库内可复现的文本与确定性多模态 truth benchmark
+## 0.5.2 版本
 
-`aimem-cli` 提供命令行工具和 `aimem --mcp` 服务。
+AiMem 使用包含全文搜索编译修复的 Turso `0.9.0-pre.9`。如果你的应用也直接依赖 Turso，请使用相同版本。命令行工具和 MCP 服务由 `aimem-cli` 提供。[0.5.2 发布说明](https://github.com/v1cc0/aimem/releases/tag/v0.5.2)
 
-## 0.5.0 升级：破坏性变更
+### 从 MiniLM 迁移
 
-- **默认向量模型已更换：** 本地 MiniLM `384d` / fastembed 改为 EmbeddingGemma 2 ONNX Q8 `768d`。旧向量和远程 Gemini 向量均不能与新模型共用向量库。先停止写入并备份旧数据库及其 WAL sidecar，再从原始文本向独立数据库重新生成向量；不要修改已有 profile 绕过检查，不提供自动向量转换。
-- **最低要求 Rust 1.95。** 首次本地运行下载约 314 MB 权重及分词器，之后可使用缓存离线运行。
-- **Turso 升至 0.8.3：** 下游应用若直接依赖 Turso，应统一版本，避免类型不兼容或 native 符号重复。
-- **Rust API：** 将 `EmbedError::Fastembed` 的匹配改为 `EmbedError::Local`；本地 provider/model/dimension 常量已改变，手动生成检索向量请使用 `embed_query`。
+EmbeddingGemma 2 ONNX Q8 使用 768 维向量。迁移 MiniLM 数据库时，请先停止写入并备份数据库和 WAL 附属文件，再将原始文本导入另一个数据库来生成新向量。每个数据库使用一组固定的向量服务、模型和维度。
 
-[完整发布说明与迁移步骤](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md).
-
-## 当前能力
-
-当前这一代 `aimem-core` 已包含：
-
-- async embedding flow
-- `LocalEmbedder`
-- 基于 ONNX Runtime 的 [`onnx-community/embeddinggemma-2-ONNX`](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX)，使用 Q8 文本模型，输出归一化的 `768d` 向量
-- 首次运行下载约 314 MB 权重及分词器到 Hugging Face 缓存（支持 `HF_HOME` / `HF_HUB_CACHE`）；缓存完整后可离线运行
-- 当前本地接口只处理文本，多媒体输入沿用提取文本的行为；最多保留 8,192 个 token
-- 文档与查询的检索前缀由 `embed` / `embed_one` 与 `embed_query` 自动添加；`Searcher` 使用查询接口
-- opt-in `Gemini2Embedder`
-- 多模态 `ContentPart`
-- embedding profile 元数据：
-  - provider
-  - model
-  - dimension
-- 防止混库的 profile guard
-- `Drawer` helper API
-- `MemoryStack::file_text(...)`
-- `MemoryStack::file_drawer_with_id(...)`
-- `MemoryStack::file_drawers_with_ids(...)`
-- 基于 Turso FTS + RRF 的 hybrid 检索
-- 不使用 embedding 时的 CJK / 日文 keyword fallback
-- 可复现的英 / 中 / 日 benchmark fixtures 与 result snapshots
-- 收窄后的 extractor 与多语言回归测试
+如果代码匹配 `EmbedError::Fastembed`，请改为 `EmbedError::Local`。手动生成检索向量时，请调用 `embed_query`。[0.5.0 迁移说明](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md)
 
 ## 安装
 
-```toml
-[dependencies]
-tokio = { version = "1", features = ["full"] }
-```
+需要 Rust 1.95 或更新版本。示例还会用到 Tokio 和 Anyhow。
 
 ```bash
-cargo add aimem-core
+cargo add aimem-core@0.5.2 anyhow
+cargo add tokio --features macros,rt-multi-thread
 ```
 
-## 推荐 API 面
+## 导入 API
 
 优先使用：
 
@@ -88,37 +51,23 @@ use aimem_core::{AimemDb, Drawer, LocalEmbedder, MemoryStack, Miner, Searcher};
 - **ContentPart** — drawer 内的多模态部件
 - **L0/L1/L2/L3** — identity、essential story、recall、deep search
 
-## Embedding 模式
+## 向量模型
 
-### Local
+### 本地模型
 
-- `LocalEmbedder`
-- 基于 ONNX Runtime 的 [`onnx-community/embeddinggemma-2-ONNX`](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX)，使用 Q8 文本模型，输出归一化的 `768d` 向量
-- 首次运行下载约 314 MB 权重及分词器到 Hugging Face 缓存（支持 `HF_HOME` / `HF_HUB_CACHE`）；缓存完整后可离线运行
-- 当前本地接口只处理文本，多媒体输入沿用提取文本的行为；最多保留 8,192 个 token
-- 文档与查询的检索前缀由 `embed` / `embed_one` 与 `embed_query` 自动添加；`Searcher` 使用查询接口
-- 默认推荐
-- embedding 本地生成
+`LocalEmbedder` 用 ONNX Runtime 运行 Q8 文本模型，生成归一化的 768 维向量。首次运行会下载约 314 MB 的权重和分词器。可用 `HF_HOME` 或 `HF_HUB_CACHE` 指定缓存位置，下载完毕后可离线运行。[EmbeddingGemma 2 ONNX](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX)
 
-### Remote
+本地模型最多处理 8,192 个词元。遇到多模态输入时，只处理其中的文本。`embed` 和 `embed_one` 添加文档前缀，`embed_query` 添加查询前缀。`Searcher` 会自动调用查询接口。
 
-- `Gemini2Embedder`
-- 明确 opt-in
-- 只发送显式提供的文本 / data URI / raw bytes
+### 远程模型
 
-URI-only 的多媒体 part 不会自动读取本地文件再上传。
+显式使用 `Gemini2Embedder` 时，它会发送调用方提供的文本、数据 URI 或原始字节。仅传入本地文件 URI 不会上传文件。
 
-## Store 兼容性保护
+## 数据库兼容性
 
-`aimem-core` 会把 embedding profile 写入 store，并在语义写入和查询时校验：
+`aimem-core` 会记录向量服务、模型和维度，并在写入向量和执行语义查询时校验这些信息。MiniLM、本地 EmbeddingGemma 2 和远程 Gemini 各用一个独立数据库。切换模型时，从原始文本重新导入并生成向量。
 
-- provider
-- model
-- dimension
-
-旧版 MiniLM `384d`、本地 EmbeddingGemma 2 `768d` 与远程 Gemini `768d` 不能混库。迁移时从原始文本重建独立数据库；旧库不会自动转换或删除。
-
-## Drawer helper
+## 创建和保存记录
 
 ```rust,no_run
 use aimem_core::prelude::*;
@@ -128,78 +77,77 @@ let drawer = Drawer::new("id", "wing", "room", "content", "agent")
     .with_chunk_index(3);
 ```
 
-通过 `MemoryStack` 做稳定 ID filing：
+通过 `MemoryStack` 按固定 ID 保存记录。
 
 ```rust,no_run
 use std::sync::Arc;
 use aimem_core::prelude::*;
 
-# #[tokio::main]
-# async fn main() -> anyhow::Result<()> {
-let cfg = Config::load()?;
-let db = AimemDb::open(&cfg.db_path).await?;
-let embedder = Arc::new(LocalEmbedder::new()?);
-let stack = MemoryStack::new(db, embedder, &cfg);
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cfg = Config::load()?;
+    let db = AimemDb::open(&cfg.db_path).await?;
+    let embedder = Arc::new(LocalEmbedder::new()?);
+    let stack = MemoryStack::new(db, embedder, &cfg);
 
-let inserted = stack
-    .file_drawer_with_id(
-        "attachment.chunk.001",
-        "attachments",
-        "user-123",
-        "Attachment chunk body".to_string(),
-        vec![ContentPart::text("Attachment chunk body")],
-        Some("report.pdf"),
-        1,
-        "example",
-    )
-    .await?;
-
-println!("inserted={inserted}");
-# Ok(())
-# }
-```
-
-如果你已经拿到一组彼此相关的稳定 ID drawer（例如同一个附件的
-summary + chunk drawers），可以一次性批量 filing：
-
-```rust,no_run
-use std::sync::Arc;
-use aimem_core::prelude::*;
-
-# #[tokio::main]
-# async fn main() -> anyhow::Result<()> {
-let cfg = Config::load()?;
-let db = AimemDb::open(&cfg.db_path).await?;
-let embedder = Arc::new(LocalEmbedder::new()?);
-let stack = MemoryStack::new(db, embedder, &cfg);
-
-let inserted = stack
-    .file_drawers_with_ids(&[
-        DrawerFilingRequest::new(
-            "attachment.summary.001",
-            "attachments",
-            "user-123",
-            "Attachment summary".to_string(),
-            "example",
-        )
-        .with_parts(vec![ContentPart::text("Attachment summary")])
-        .with_source_file("report.pdf"),
-        DrawerFilingRequest::new(
+    let inserted = stack
+        .file_drawer_with_id(
             "attachment.chunk.001",
             "attachments",
             "user-123",
-            "Attachment chunk 1".to_string(),
+            "Attachment chunk body".to_string(),
+            vec![ContentPart::text("Attachment chunk body")],
+            Some("report.pdf"),
+            1,
             "example",
         )
-        .with_parts(vec![ContentPart::text("Attachment chunk 1")])
-        .with_source_file("report.pdf")
-        .with_chunk_index(1),
-    ])
-    .await?;
+        .await?;
 
-println!("inserted={inserted:?}");
-# Ok(())
-# }
+    println!("inserted={inserted}");
+    Ok(())
+}
+```
+
+也可以一次保存一组已有固定 ID 的记录，例如同一个附件的摘要和正文片段。
+
+```rust,no_run
+use std::sync::Arc;
+use aimem_core::prelude::*;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cfg = Config::load()?;
+    let db = AimemDb::open(&cfg.db_path).await?;
+    let embedder = Arc::new(LocalEmbedder::new()?);
+    let stack = MemoryStack::new(db, embedder, &cfg);
+
+    let inserted = stack
+        .file_drawers_with_ids(&[
+            DrawerFilingRequest::new(
+                "attachment.summary.001",
+                "attachments",
+                "user-123",
+                "Attachment summary".to_string(),
+                "example",
+            )
+            .with_parts(vec![ContentPart::text("Attachment summary")])
+            .with_source_file("report.pdf"),
+            DrawerFilingRequest::new(
+                "attachment.chunk.001",
+                "attachments",
+                "user-123",
+                "Attachment chunk 1".to_string(),
+                "example",
+            )
+            .with_parts(vec![ContentPart::text("Attachment chunk 1")])
+            .with_source_file("report.pdf")
+            .with_chunk_index(1),
+        ])
+        .await?;
+
+    println!("inserted={inserted:?}");
+    Ok(())
+}
 ```
 
 AiMem 会在 embedding 之前先检查稳定 ID 是否已存在，因此同一批次重试时，
@@ -220,7 +168,7 @@ let drawer = Drawer::multimodal(
 );
 ```
 
-## Hybrid 搜索例子
+## 混合搜索示例
 
 ```rust,no_run
 use std::sync::Arc;
@@ -249,23 +197,23 @@ async fn main() -> anyhow::Result<()> {
 }
 ```
 
-## 直接 filing 文本
+## 直接保存文本
 
 ```rust,no_run
 use std::sync::Arc;
 use aimem_core::prelude::*;
 
-# #[tokio::main]
-# async fn main() -> anyhow::Result<()> {
-let cfg = Config::load()?;
-let db = AimemDb::open(&cfg.db_path).await?;
-let embedder = Arc::new(LocalEmbedder::new()?);
-let stack = MemoryStack::new(db, embedder, &cfg);
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cfg = Config::load()?;
+    let db = AimemDb::open(&cfg.db_path).await?;
+    let embedder = Arc::new(LocalEmbedder::new()?);
+    let stack = MemoryStack::new(db, embedder, &cfg);
 
-let id = stack.file_text("demo_app", "notes", "remember this", "example").await?;
-println!("{id}");
-# Ok(())
-# }
+    let id = stack.file_text("demo_app", "notes", "remember this", "example").await?;
+    println!("{id}");
+    Ok(())
+}
 ```
 
 ## 注意事项

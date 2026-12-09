@@ -2,11 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.5.2] - 2026-12-09
 
 ### Changed
 
-- The `aimem` binary now runs the stdio MCP server with `--mcp`. Update clients that launch `aimem-mcp` to use command `aimem` with args `["--mcp"]`. The server also accepts `--db-path` and continues to honor `AIMEM_DB_PATH`.
+- Install `aimem-cli` for both the CLI and the stdio MCP server. In existing MCP clients, replace command `aimem-mcp` with command `aimem` and args `["--mcp"]`. Keep your database path through `AIMEM_DB_PATH` or pass `--db-path` explicitly.
+- Updated the English, Simplified Chinese, and Japanese READMEs with installation and MCP migration instructions.
+
+### Fixed
+
+- Updated Turso to `0.9.0-pre.9`, which includes the upstream fix for the full-text search build error on recent Rust toolchains. Applications that also depend on Turso should align their versions.
 
 ## [0.5.0] - 2026-10-25
 

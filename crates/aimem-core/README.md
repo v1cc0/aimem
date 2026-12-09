@@ -1,6 +1,6 @@
 # aimem-core
 
-**Language / 语言 / 言語:** English | [简体中文](https://github.com/v1cc0/aimem/blob/main/crates/aimem-core/README.zh-CN.md) | [日本語](https://github.com/v1cc0/aimem/blob/main/crates/aimem-core/README.ja.md)
+**Language / 语言 / 言語:** English | [简体中文](https://github.com/v1cc0/aimem/blob/v0.5.2/crates/aimem-core/README.zh-CN.md) | [日本語](https://github.com/v1cc0/aimem/blob/v0.5.2/crates/aimem-core/README.ja.md)
 
 `aimem-core` is AiMem's Rust core library.
 
@@ -17,55 +17,26 @@ It provides:
 - Unicode/CJK/Kana-aware keyword fallback for Chinese and Japanese retrieval
 - reproducible text and deterministic multimodal truth benchmarks in the repository
 
-The `aimem-cli` crate provides the CLI and the `aimem --mcp` server.
+## Version 0.5.2
 
-## 0.5.0 upgrade: breaking changes
+AiMem uses Turso `0.9.0-pre.9` for the full-text search build fix. If your application depends directly on Turso, use the same version. The CLI and stdio MCP server are available in `aimem-cli`. [0.5.2 release notes](https://github.com/v1cc0/aimem/releases/tag/v0.5.2)
 
-- **New embedding model:** local MiniLM `384d` / fastembed is replaced by EmbeddingGemma 2 ONNX Q8 `768d`. Old vectors and remote Gemini vectors cannot share the new model's store. Stop writers, back up the old DB and its WAL sidecars, then re-embed original text into a separate database. Do not relabel stored profiles; there is no automatic vector conversion.
-- **Rust 1.95+** is now required. First local use downloads about 314 MB of weights plus the tokenizer; subsequent runs can use the cache offline.
-- **Turso 0.8.3:** downstream applications using Turso directly should align versions to avoid incompatible types or duplicate native symbols.
-- **Rust API:** replace matches on `EmbedError::Fastembed` with `EmbedError::Local`. Local provider/model/dimension constants have changed; use `embed_query` for manual retrieval queries.
+### Upgrading from MiniLM
 
-[Full release notes and migration instructions](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md).
+EmbeddingGemma 2 ONNX Q8 uses 768-dimensional vectors. To migrate a database created with MiniLM, stop active writers and back up the database and its WAL sidecars. Import the original text into a separate database before generating the new vectors. Each database uses one embedding provider, model, and dimension.
 
-## Current capabilities
-
-Current `aimem-core` includes:
-
-- async embedding flow
-- `LocalEmbedder`
-- runs [`onnx-community/embeddinggemma-2-ONNX`](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX) through ONNX Runtime using Q8 text weights and normalized `768d` vectors
-- downloads about 314 MB of weights plus the tokenizer to the Hugging Face cache on first use (`HF_HOME` / `HF_HUB_CACHE` supported); works offline once cached
-- embeds text only, preserving text extraction from multimodal inputs; truncates at 8,192 tokens
-- `embed` / `embed_one` add the document prefix; `embed_query` adds the retrieval query prefix, which `Searcher` uses automatically
-- opt-in `Gemini2Embedder`
-- multimodal `ContentPart`
-- embedding profile metadata:
-  - provider
-  - model
-  - dimension
-- profile guards against mixed stores
-- `Drawer` helper API
-- `MemoryStack::file_text(...)`
-- `MemoryStack::file_drawer_with_id(...)`
-- `MemoryStack::file_drawers_with_ids(...)`
-- Turso FTS + RRF-based hybrid search
-- CJK/Japanese keyword fallback for no-embedding search
-- reproducible EN/ZH/JA benchmark fixtures and result snapshots
-- tighter extractor heuristics with multilingual regression tests
+If your code matches `EmbedError::Fastembed`, switch to `EmbedError::Local`. Use `embed_query` when generating search vectors directly. [0.5.0 migration notes](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md)
 
 ## Install
 
-```toml
-[dependencies]
-tokio = { version = "1", features = ["full"] }
-```
+Use Rust 1.95 or newer. The examples also use Tokio and Anyhow.
 
 ```bash
-cargo add aimem-core
+cargo add aimem-core@0.5.2 anyhow
+cargo add tokio --features macros,rt-multi-thread
 ```
 
-## Recommended API surface
+## API imports
 
 Prefer either:
 
@@ -134,29 +105,29 @@ Stable-ID filing through `MemoryStack`:
 use std::sync::Arc;
 use aimem_core::prelude::*;
 
-# #[tokio::main]
-# async fn main() -> anyhow::Result<()> {
-let cfg = Config::load()?;
-let db = AimemDb::open(&cfg.db_path).await?;
-let embedder = Arc::new(LocalEmbedder::new()?);
-let stack = MemoryStack::new(db, embedder, &cfg);
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cfg = Config::load()?;
+    let db = AimemDb::open(&cfg.db_path).await?;
+    let embedder = Arc::new(LocalEmbedder::new()?);
+    let stack = MemoryStack::new(db, embedder, &cfg);
 
-let inserted = stack
-    .file_drawer_with_id(
-        "attachment.chunk.001",
-        "attachments",
-        "user-123",
-        "Attachment chunk body".to_string(),
-        vec![ContentPart::text("Attachment chunk body")],
-        Some("report.pdf"),
-        1,
-        "example",
-    )
-    .await?;
+    let inserted = stack
+        .file_drawer_with_id(
+            "attachment.chunk.001",
+            "attachments",
+            "user-123",
+            "Attachment chunk body".to_string(),
+            vec![ContentPart::text("Attachment chunk body")],
+            Some("report.pdf"),
+            1,
+            "example",
+        )
+        .await?;
 
-println!("inserted={inserted}");
-# Ok(())
-# }
+    println!("inserted={inserted}");
+    Ok(())
+}
 ```
 
 When you already have a related set of stable-ID drawers (for example one
@@ -166,40 +137,40 @@ attachment summary plus chunk drawers), batch them in one call:
 use std::sync::Arc;
 use aimem_core::prelude::*;
 
-# #[tokio::main]
-# async fn main() -> anyhow::Result<()> {
-let cfg = Config::load()?;
-let db = AimemDb::open(&cfg.db_path).await?;
-let embedder = Arc::new(LocalEmbedder::new()?);
-let stack = MemoryStack::new(db, embedder, &cfg);
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cfg = Config::load()?;
+    let db = AimemDb::open(&cfg.db_path).await?;
+    let embedder = Arc::new(LocalEmbedder::new()?);
+    let stack = MemoryStack::new(db, embedder, &cfg);
 
-let inserted = stack
-    .file_drawers_with_ids(&[
-        DrawerFilingRequest::new(
-            "attachment.summary.001",
-            "attachments",
-            "user-123",
-            "Attachment summary".to_string(),
-            "example",
-        )
-        .with_parts(vec![ContentPart::text("Attachment summary")])
-        .with_source_file("report.pdf"),
-        DrawerFilingRequest::new(
-            "attachment.chunk.001",
-            "attachments",
-            "user-123",
-            "Attachment chunk 1".to_string(),
-            "example",
-        )
-        .with_parts(vec![ContentPart::text("Attachment chunk 1")])
-        .with_source_file("report.pdf")
-        .with_chunk_index(1),
-    ])
-    .await?;
+    let inserted = stack
+        .file_drawers_with_ids(&[
+            DrawerFilingRequest::new(
+                "attachment.summary.001",
+                "attachments",
+                "user-123",
+                "Attachment summary".to_string(),
+                "example",
+            )
+            .with_parts(vec![ContentPart::text("Attachment summary")])
+            .with_source_file("report.pdf"),
+            DrawerFilingRequest::new(
+                "attachment.chunk.001",
+                "attachments",
+                "user-123",
+                "Attachment chunk 1".to_string(),
+                "example",
+            )
+            .with_parts(vec![ContentPart::text("Attachment chunk 1")])
+            .with_source_file("report.pdf")
+            .with_chunk_index(1),
+        ])
+        .await?;
 
-println!("inserted={inserted:?}");
-# Ok(())
-# }
+    println!("inserted={inserted:?}");
+    Ok(())
+}
 ```
 
 AiMem checks existing stable IDs before embedding, so retrying the same batch
@@ -255,17 +226,17 @@ async fn main() -> anyhow::Result<()> {
 use std::sync::Arc;
 use aimem_core::prelude::*;
 
-# #[tokio::main]
-# async fn main() -> anyhow::Result<()> {
-let cfg = Config::load()?;
-let db = AimemDb::open(&cfg.db_path).await?;
-let embedder = Arc::new(LocalEmbedder::new()?);
-let stack = MemoryStack::new(db, embedder, &cfg);
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cfg = Config::load()?;
+    let db = AimemDb::open(&cfg.db_path).await?;
+    let embedder = Arc::new(LocalEmbedder::new()?);
+    let stack = MemoryStack::new(db, embedder, &cfg);
 
-let id = stack.file_text("demo_app", "notes", "remember this", "example").await?;
-println!("{id}");
-# Ok(())
-# }
+    let id = stack.file_text("demo_app", "notes", "remember this", "example").await?;
+    println!("{id}");
+    Ok(())
+}
 ```
 
 ## Notes

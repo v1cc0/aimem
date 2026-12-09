@@ -1,142 +1,95 @@
 # AiMem
 
-**[English](https://github.com/v1cc0/aimem/blob/main/README.md) | [简体中文](https://github.com/v1cc0/aimem/blob/main/README.zh-CN.md) | 日本語**
+[English](README.md) | [简体中文](README.zh-CN.md) | **日本語**
 
 [![crates.io: aimem-core](https://img.shields.io/crates/v/aimem-core)](https://crates.io/crates/aimem-core)
 [![crates.io: aimem-cli](https://img.shields.io/crates/v/aimem-cli)](https://crates.io/crates/aimem-cli)
 
-AiMem は AI エージェント向けの Rust-first ローカルメモリ基盤です。
+AiMem は、AI エージェント向けの検索可能なローカルメモリです。プロジェクトのメモ、会話、知識グラフを Turso データベースに保存します。`aimem` はコマンドラインや MCP サーバーとして使えます。Rust アプリケーションには `aimem-core` ライブラリを組み込めます。
 
-長期記憶を単一の Turso データベースに保存し、以下を提供します：
+## インストール
 
-- `aimem-core` — 保存、マイニング、検索、メモリレイヤー、知識グラフ
-- `aimem` — CLI と stdio MCP サーバー
-
-## 0.5.0 への更新：破壊的変更
-
-- **既定の embedding モデルを変更：** ローカル MiniLM `384d` / fastembed を EmbeddingGemma 2 ONNX Q8 `768d` に置き換えました。旧ベクトルやリモート Gemini のベクトルは新モデルの store と混在できません。書き込みを停止し、旧 DB と WAL sidecar をバックアップしてから、元のテキストを別の DB に再取り込みしてください。profile を書き換えて互換性チェックを回避しないでください。ベクトルの自動変換は行いません。
-- **Rust 1.95 以降が必要です。** 初回のローカル実行で約 314 MB の重みと tokenizer を取得し、以後はキャッシュを使ってオフライン実行できます。
-- **Turso 0.8.3：** Turso に直接依存する下流アプリは、型の不一致や native symbol の重複を避けるためバージョンを揃えてください。
-- **Rust API：** `EmbedError::Fastembed` の match を `EmbedError::Local` に更新してください。ローカル provider/model/dimension 定数も変更され、手動の検索ベクトル生成には `embed_query` を使います。
-
-[リリースノートと移行手順](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md).
-
-## Workspace layout
-
-```text
-crates/
-├── aimem-core/
-├── aimem-cli/
-└── aimem-bench/
-```
-
-## Highlights
-
-- 単一のローカル Turso DB ファイル：`~/.aimem/aimem.db`
-- ファイル backed store は Turso multiprocess WAL coordination を使い、`.db-wal` / `.db-tshm` sidecar を作成することがあります
-- hybrid キーワード + ベクトル検索
-- embedding なし検索向けの CJK / 日本語 keyword fallback
-- 再現可能な memory benchmark
-- プロジェクトマイニングと会話インポート
-- 4-layer wake-up memory stack
-- マルチモーダル content model
-- デフォルトはローカル embedder
-- opt-in の Gemini remote embedding
-- エージェント向け MCP 統合
-- ローカル AiMem DB 上の private Codex coding-experience tools
-- この repository に Python runtime は不要
-
-## Embedding modes
-
-### Local
-
-- `LocalEmbedder`
-- ONNX Runtime で [`onnx-community/embeddinggemma-2-ONNX`](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX) の Q8 テキストモデルを実行し、正規化された `768d` ベクトルを生成
-- 初回に約 314 MB の重みと tokenizer を Hugging Face cache に取得（`HF_HOME` / `HF_HUB_CACHE` 対応）。取得後はオフライン実行可能
-- ローカルではテキストのみ処理し、multimodal input からのテキスト抽出は従来どおり。最大 8,192 token
-- `embed` / `embed_one` は文書 prefix、`embed_query` は検索 prefix を付加。`Searcher` は query API を使用
-- デフォルト推奨
-- embedding はローカルで生成
-
-### Remote
-
-- `Gemini2Embedder`
-- 明示的 opt-in
-- 明示的に渡したデータだけを送信
-
-重要な安全境界：
-
-- URI-only の multimodal part からローカルファイルを自動読み込みしてアップロードすることはありません。
-- Remote embedding は明示的な text、data URI、raw bytes のみを受け取ります。
-
-## Store compatibility guard
-
-AiMem は embedding profile metadata を store に記録し、mixed store を拒否します。
-
-書き込みと semantic query は以下を検証します：
-
-- provider
-- model
-- dimension
-
-旧 MiniLM の `384d`、ローカル EmbeddingGemma 2 の `768d`、リモート Gemini の `768d` は混在できません。移行時は元のテキストから別の DB を再作成してください。既存 DB の自動変換や削除は行いません。
-
-添付ファイル系の取り込みでは、`MemoryStack::file_drawers_with_ids(...)` で呼び出し側が用意した stable-ID drawers をまとめて filing できます。下流アプリは 1 ファイル分の summary + chunk drawers を 1 回の embedding call にまとめられ、retry 時には既存 ID を embedding 前に skip できます。
-
-## Install
-
-ソースからのビルドには Rust 1.95 以降が必要です。
-
-このリポジトリから CLI と MCP サーバーをインストールします。
+Cargo でのビルドには Rust 1.95 以降が必要です。CLI と MCP サーバーを crates.io からまとめてインストールできます。
 
 ```bash
-cargo install --path crates/aimem-cli --locked
+cargo install aimem-cli --version 0.5.2 --locked
 ```
 
-Library:
+## クイックスタート
 
-```bash
-cargo add aimem-core
-```
-
-## Quick start
-
-小さな project config を作成します：
+取り込むプロジェクトのルートに、次の内容で `aimem.yaml` を保存します。たとえば Turso を採用した理由を書いたメモなど、取り込み対象のテキストをプロジェクトに置いてください。
 
 ```yaml
-# aimem.yaml
 wing: demo_app
 rooms:
   - name: backend
-    description: backend code and docs
-    keywords: [router, handler, database, rust]
-  - name: decisions
-    description: architecture and tradeoffs
-    keywords: [decided, chose, tradeoff, because]
+    description: Backend code and design decisions
+    keywords: [router, database, turso]
 ```
 
-プロジェクトをローカルメモリに取り込みます：
+プロジェクトを取り込んで検索します。`--no-embed` を付けると、取り込み時にモデルをダウンロードせず、テキストの索引だけを作成します。
 
 ```bash
 aimem mine /path/to/project --no-embed
-```
-
-保存内容を検索します：
-
-```bash
 aimem status
-aimem search "why did we choose Turso?"
+aimem search "Turso"
 aimem wake-up
 ```
 
-Remote embedding を使う場合：
+`aimem status` はデータベースのパス、記録数、埋め込みの設定を表示します。`aimem wake-up` はアイデンティティ情報と記憶の要約を表示します。会話のエクスポートを取り込むには `aimem mine /path/to/exports --mode convos --no-embed` を使います。
 
-```bash
-export GEMINI_API_KEY=...
-aimem search "why did we choose Turso?" --gemini-key "$GEMINI_API_KEY"
+## MCP
+
+`aimem --mcp` で、標準入出力を使う MCP サーバーを起動できます。`mcpServers` 形式のクライアントには、次の設定を追加します。
+
+```json
+{
+  "mcpServers": {
+    "aimem": {
+      "command": "aimem",
+      "args": ["--mcp"]
+    }
+  }
+}
 ```
 
-## Minimal Rust example
+従来 `aimem-mcp` を起動していたクライアントでは、コマンドを `aimem` に変更し、引数に `--mcp` を追加してください。これまでのデータベースのパスをそのまま使えます。パスを明示する場合は、引数配列に `"--db-path", "/path/to/aimem.db"` を追加するか、`AIMEM_DB_PATH` を設定します。
+
+### ツール
+
+- `aimem_status`, `aimem_list_wings`, `aimem_list_rooms`, `aimem_get_taxonomy`, `aimem_get_aaak_spec`
+- `aimem_search`, `aimem_check_duplicate`, `aimem_add_drawer`, `aimem_delete_drawer`
+- `codex_record_repo`, `codex_record_experience`, `codex_record_command`, `codex_record_round_summary`, `codex_search_experience`, `codex_context`, `codex_delete_experience`
+
+`codex_*` ツールでは、明示的に渡したリポジトリのメモ、テスト結果、開発で得た知見を保存して検索できます。`codex_record_repo` は指定したリポジトリの既知のマニフェストや Git メタデータを確認できます。[MCP の動作確認手順](docs/private-codex-mcp-smoke-test.md)
+
+## 検索と埋め込み
+
+- **既定はローカル処理。** 意味検索では [EmbeddingGemma 2 ONNX Q8](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX) が正規化した 768 次元ベクトルを生成します。初回は約 314 MB のモデルの重みとトークナイザーを取得し、以後はキャッシュでオフライン実行できます。ローカルモデルはテキストを最大 8,192 トークンまで処理します。
+- **キーワード検索。** テキストだけを保存した記録も検索できます。埋め込みモデルが使える場合は、キーワード検索とベクトル検索の結果を組み合わせます。キーワードによる代替検索は日本語と中国語に対応します。
+- **任意でリモート処理。** `aimem mine` と `aimem search` では、`GEMINI_API_KEY` を設定するか `--gemini-key` を渡すと Gemini を使えます。Rust API からは明示的に渡したテキスト、データ URI、バイト列を送信できます。ファイルの URI だけを渡してもファイルはアップロードされません。
+
+## 設定
+
+| 設定項目 | 既定値または用途 |
+| --- | --- |
+| `AIMEM_DB_PATH` | データベースのパス。既定は `~/.aimem/aimem.db` です。Turso が同じディレクトリに `.db-wal` と `.db-tshm` を作成することがあります。 |
+| `AIMEM_IDENTITY_PATH` | アイデンティティ情報のファイル。既定は `~/.aimem/identity.txt` です。 |
+| `GEMINI_API_KEY` | CLI での取り込みと検索にリモート埋め込みを使うためのキーです。 |
+| `HF_HOME`、`HF_HUB_CACHE` | Hugging Face のモデルキャッシュの場所を指定します。 |
+
+## 0.5.2 への更新
+
+- `aimem-cli` に MCP サーバーが含まれます。従来の単独コマンドを使っているクライアントは、上記の設定に変更してください。
+- AiMem では、全文検索のビルド修正を含む Turso `0.9.0-pre.9` を使用しています。Rust アプリケーションでも Turso に直接依存する場合は、バージョンをそろえてください。
+- MiniLM を使用していたバージョンから更新する場合は、書き込みを停止し、データベースと WAL の付随ファイルをバックアップしてください。元のテキストを別のデータベースに取り込み、EmbeddingGemma 2 のベクトルを生成します。データベースごとに埋め込みのプロバイダー、モデル、次元を統一してください。[リリースノート](https://github.com/v1cc0/aimem/releases/tag/v0.5.2) · [0.5.0 の移行手順](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md)
+
+## Rust ライブラリ
+
+```bash
+cargo add aimem-core@0.5.2 anyhow
+cargo add tokio --features macros,rt-multi-thread
+```
 
 ```rust
 use aimem_core::prelude::*;
@@ -144,92 +97,25 @@ use aimem_core::prelude::*;
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let db = AimemDb::open("./aimem.db").await?;
-
     let drawer = Drawer::new(
         "drawer_demo_001",
         "demo_app",
         "backend",
         "We chose Turso so storage and retrieval stay local.",
         "example",
-    )
-    .with_source_file("DECISIONS.md");
+    );
 
     db.insert_drawer(&drawer, None).await?;
-
     let hits = Searcher::keyword_only(db)
         .keyword_search("Turso", Some("demo_app"), None, 5)
         .await?;
-
     println!("hits = {}", hits.len());
     Ok(())
 }
 ```
 
-## CLI
+ライブラリはハイブリッド検索と知識グラフに対応し、`MemoryStack::file_drawers_with_ids` で関連する記録をまとめて保存できます。[ライブラリガイド](crates/aimem-core/README.ja.md) · [CLI ガイド](crates/aimem-cli/README.ja.md) · [ベンチマーク](benchmarks/BENCHMARKS.md)
 
-```bash
-aimem status
-aimem wake-up
-aimem search "hybrid search"
-aimem mine /path/to/project --no-embed
-```
+## ライセンス
 
-Useful notes:
-
-- `aimem status` は DB に保存された現在の embedding profile を表示します。
-- `aimem search` / `aimem mine` は `--gemini-key` または `GEMINI_API_KEY` で opt-in remote embedding を使えます。
-- embedder が利用可能な場合、`aimem search` は hybrid キーワード + ベクトル ranking を使います。
-- project mining は対象 project root に `aimem.yaml` が必要です。
-
-## MCP
-
-```bash
-aimem --mcp
-```
-
-MCP クライアントのコマンドを `aimem-mcp` から `aimem` に変更し、引数を `["--mcp"]` に設定してください。データベースを指定する場合は `--db-path /path/to/aimem.db` を追加できます。既存の `AIMEM_DB_PATH` 設定も使えます。
-
-Current tools:
-
-- `aimem_status`
-- `aimem_list_wings`
-- `aimem_list_rooms`
-- `aimem_get_taxonomy`
-- `aimem_get_aaak_spec`
-- `aimem_search`
-- `aimem_check_duplicate`
-- `aimem_add_drawer`
-- `aimem_delete_drawer`
-- `codex_record_repo`
-- `codex_record_experience`
-- `codex_record_command`
-- `codex_record_round_summary`
-- `codex_delete_experience`
-- `codex_search_experience`
-- `codex_context`
-
-`aimem_status` も現在の embedding profile を返します。
-
-`codex_*` tools は Codex 系 agent 向けの private/local coding-experience tools です。編集済み repo profile、compact reusable experience card、task-focused context を同じ AiMem DB に保存します。`codex_record_repo` は明示された `repo_path` の周辺だけを保守的に検出します：repo root、既知 manifest、likely test commands、`.git` HEAD/origin。`codex_record_command` は verification / diagnostic command を記録し、`codex_record_round_summary` は handoff summary、changed files、commands、next steps を記録します。`codex_context` は same-repo、incident、same-language、keyword-overlap boost で関連カードを ranking します。experience card は repo/kind/problem/solution に基づく stable fingerprint で重複検出します。完全な replay は skip されますが、command result や round summary が変わった場合は新しい evidence card として記録されます。`codex_delete_experience` は drawer ID で private Codex card を削除します。明示的な設計であり、filesystem crawler、会話 transcript の自動取り込み、secret 収集は行いません。
-
-- Private Codex MCP smoke test: [`docs/private-codex-mcp-smoke-test.md`](https://github.com/v1cc0/aimem/blob/main/docs/private-codex-mcp-smoke-test.md)
-
-## Config
-
-Default local paths:
-
-- database: `~/.aimem/aimem.db`
-- identity: `~/.aimem/identity.txt`
-
-Environment overrides:
-
-- `AIMEM_DB_PATH`
-- `AIMEM_IDENTITY_PATH`
-- `GEMINI_API_KEY`
-
-## Repository
-
-- repo: `https://github.com/v1cc0/aimem`
-- license: MIT
-- Inspired by https://github.com/milla-jovovich/mempalace
-- Issues are welcome. AI-generated PRs may be ignored.
+MIT。[MemPalace](https://github.com/milla-jovovich/mempalace) に着想を得ています。Issue は歓迎します。AI が生成したプルリクエストには対応しない場合があります。
