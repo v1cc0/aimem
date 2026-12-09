@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-homepage.workspace = true
 repository.workspace = true
 description = "MCP server for AiMem"
 keywords = ["ai", "memory", "mcp", "agent", "server"]

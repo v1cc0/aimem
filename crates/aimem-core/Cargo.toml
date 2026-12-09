@@ -5,7 +5,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-homepage.workspace = true
 repository.workspace = true
 description = "Core library for AiMem — give your AI a memory. Hybrid search + knowledge graph over Turso."
 keywords = ["ai", "memory", "vector-search", "knowledge-graph", "mcp"]
@@ -28,9 +27,9 @@ walkdir.workspace = true
 regex.workspace = true
 tracing.workspace = true
 chrono.workspace = true
-async-trait = "0.1.89"
-reqwest = { version = "0.13.2", features = ["json"] }
-base64 = "0.22.1"
+async-trait = "0.1.92"
+reqwest = { version = "0.13.5", features = ["json"] }
+base64 = "0.23.1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }
