@@ -9,6 +9,8 @@ use crate::{
     types::{RoomNode, Tunnel},
 };
 
+const DEFAULT_ROOM: &str = "general";
+
 #[derive(Debug, Error)]
 pub enum GraphError {
     #[error("db: {0}")]
@@ -37,7 +39,6 @@ impl AimemGraph {
             .query(
                 "SELECT room, wing, COUNT(*) as cnt \
                  FROM drawers \
-                 WHERE room != 'general' \
                  GROUP BY room, wing",
                 (),
             )
@@ -75,7 +76,7 @@ impl AimemGraph {
 
         let tunnels: Vec<Tunnel> = nodes
             .iter()
-            .filter(|n| n.wings.len() >= 2)
+            .filter(|n| n.room != DEFAULT_ROOM && n.wings.len() >= 2)
             .map(|n| Tunnel {
                 room: n.room.clone(),
                 wings: n.wings.clone(),
@@ -93,10 +94,7 @@ impl AimemGraph {
         max_hops: usize,
     ) -> Result<Vec<TraversalNode>, GraphError> {
         let (nodes, _) = self.build().await?;
-        let node_map: HashMap<&str, &RoomNode> =
-            nodes.iter().map(|n| (n.room.as_str(), n)).collect();
-
-        let Some(start) = node_map.get(start_room) else {
+        let Some(start) = nodes.iter().find(|n| n.room == start_room) else {
             let suggestions: Vec<String> = nodes
                 .iter()
                 .filter(|n| n.room.contains(start_room) || start_room.contains(n.room.as_str()))
@@ -123,19 +121,18 @@ impl AimemGraph {
             connected_via: vec![],
         }];
 
-        let mut frontier: VecDeque<(&str, usize)> = VecDeque::new();
-        frontier.push_back((start_room, 0));
+        let mut frontier = VecDeque::from([(start, 0)]);
 
-        while let Some((current_room, depth)) = frontier.pop_front() {
-            if depth >= max_hops {
+        while let Some((current, depth)) = frontier.pop_front() {
+            // A shared default name does not connect otherwise unrelated wings.
+            if depth >= max_hops || (current.room == DEFAULT_ROOM && current.wings.len() > 1) {
                 continue;
             }
-            let current_wings: HashSet<&str> = node_map
-                .get(current_room)
-                .map(|n| n.wings.iter().map(|w| w.as_str()).collect())
-                .unwrap_or_default();
+            let current_wings: HashSet<&str> = current.wings.iter().map(String::as_str).collect();
 
-            for (room, node) in &node_map {
+            // Visit rooms in name order so the first shortest path is deterministic.
+            for node in &nodes {
+                let room = node.room.as_str();
                 if visited.contains(room) {
                     continue;
                 }
@@ -155,13 +152,18 @@ impl AimemGraph {
                         connected_via: shared,
                     });
                     if depth + 1 < max_hops {
-                        frontier.push_back((room, depth + 1));
+                        frontier.push_back((node, depth + 1));
                     }
                 }
             }
         }
 
-        results.sort_by(|a, b| a.hop.cmp(&b.hop).then(b.drawer_count.cmp(&a.drawer_count)));
+        results.sort_by(|a, b| {
+            a.hop
+                .cmp(&b.hop)
+                .then(b.drawer_count.cmp(&a.drawer_count))
+                .then(a.room.cmp(&b.room))
+        });
         results.truncate(50);
         Ok(results)
     }
@@ -186,7 +188,8 @@ impl AimemGraph {
 
     /// Graph summary statistics.
     pub async fn stats(&self) -> Result<serde_json::Value, GraphError> {
-        let (nodes, tunnels) = self.build().await?;
+        let (nodes, mut tunnels) = self.build().await?;
+        tunnels.sort_by(|a, b| b.drawer_count.cmp(&a.drawer_count));
         let mut rooms_per_wing: HashMap<String, usize> = HashMap::new();
         for node in &nodes {
             for wing in &node.wings {
@@ -194,7 +197,7 @@ impl AimemGraph {
             }
         }
         let mut rpw: Vec<(String, usize)> = rooms_per_wing.into_iter().collect();
-        rpw.sort_by(|a, b| b.1.cmp(&a.1));
+        rpw.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
 
         Ok(serde_json::json!({
             "total_rooms": nodes.len(),
@@ -221,5 +224,116 @@ fn val_str(row: &turso::Row, idx: usize) -> String {
         Ok(turso::Value::Text(s)) => s,
         Ok(turso::Value::Null) | Err(_) => String::new(),
         Ok(v) => format!("{v:?}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    async fn graph_with_drawers(drawers: &[(&str, &str)]) -> AimemGraph {
+        let db = AimemDb::memory().await.unwrap();
+        let conn = db.conn().unwrap();
+        for (i, &(wing, room)) in drawers.iter().enumerate() {
+            let id = i.to_string();
+            conn.execute(
+                "INSERT INTO drawers (id, wing, room, content) VALUES (?1, ?2, ?3, 'test')",
+                [id.as_str(), wing, room],
+            )
+            .await
+            .unwrap();
+        }
+        AimemGraph::new(db)
+    }
+
+    #[tokio::test]
+    async fn multi_wing_general_is_visible_but_not_a_bridge() {
+        let graph = graph_with_drawers(&[
+            ("left", "general"),
+            ("left", "general"),
+            ("right", "general"),
+            ("left", "origin"),
+            ("right", "isolated"),
+        ])
+        .await;
+
+        let (nodes, tunnels) = graph.build().await.unwrap();
+        let general = nodes.iter().find(|node| node.room == "general").unwrap();
+        assert_eq!(general.wings, ["left", "right"]);
+        assert_eq!(general.drawer_count, 3);
+        assert!(tunnels.is_empty());
+        assert!(graph.find_tunnels(None, None).await.unwrap().is_empty());
+
+        let stats = graph.stats().await.unwrap();
+        assert_eq!(stats["total_rooms"], 3);
+        assert_eq!(stats["tunnel_rooms"], 0);
+        assert_eq!(
+            stats["rooms_per_wing"],
+            json!([{"wing": "left", "count": 2}, {"wing": "right", "count": 2}])
+        );
+
+        let reached = graph.traverse("origin", 3).await.unwrap();
+        assert_eq!(reached.len(), 2);
+        assert_eq!(reached[1].room, "general");
+        assert_eq!(reached[1].hop, 1);
+        assert_eq!(reached[1].connected_via, ["left"]);
+
+        let reached = graph.traverse("general", 3).await.unwrap();
+        assert_eq!(reached.len(), 1);
+        assert_eq!(reached[0].room, "general");
+        assert_eq!(reached[0].hop, 0);
+    }
+
+    #[tokio::test]
+    async fn single_wing_general_can_reach_its_neighbors() {
+        let graph = graph_with_drawers(&[
+            ("left", "general"),
+            ("left", "nearby"),
+            ("right", "isolated"),
+        ])
+        .await;
+
+        let reached = graph.traverse("general", 2).await.unwrap();
+        assert_eq!(reached.len(), 2);
+        assert_eq!(reached[1].room, "nearby");
+        assert_eq!(reached[1].hop, 1);
+        assert_eq!(reached[1].connected_via, ["left"]);
+    }
+
+    #[tokio::test]
+    async fn traverse_and_tunnel_rankings_break_ties_by_room_name() {
+        let graph = graph_with_drawers(&[
+            ("left", "origin"),
+            ("left", "zeta"),
+            ("east", "zeta"),
+            ("left", "alpha"),
+            ("west", "alpha"),
+            ("east", "goal"),
+            ("west", "goal"),
+            ("west", "goal"),
+            ("left", "busy"),
+            ("left", "busy"),
+            ("left", "busy"),
+        ])
+        .await;
+
+        let reached = graph.traverse("origin", 2).await.unwrap();
+        let rooms: Vec<_> = reached.iter().map(|n| n.room.as_str()).collect();
+        assert_eq!(rooms, ["origin", "busy", "alpha", "zeta", "goal"]);
+        assert_eq!(reached[4].hop, 2);
+        assert_eq!(reached[4].connected_via, ["west"]);
+
+        let tunnels = graph.find_tunnels(None, None).await.unwrap();
+        let rooms: Vec<_> = tunnels.iter().map(|t| t.room.as_str()).collect();
+        assert_eq!(rooms, ["goal", "alpha", "zeta"]);
+        assert_eq!(
+            graph.stats().await.unwrap()["top_tunnels"],
+            json!([
+                {"room": "goal", "wings": ["east", "west"], "count": 3},
+                {"room": "alpha", "wings": ["left", "west"], "count": 2},
+                {"room": "zeta", "wings": ["east", "left"], "count": 2}
+            ])
+        );
     }
 }

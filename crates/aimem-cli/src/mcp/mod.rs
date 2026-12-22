@@ -3,6 +3,8 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use aimem_core::db::DbError;
+use aimem_core::search::SearchError;
 use aimem_core::{
     AimemDb, Drawer, Embedder, HybridSearchResult, LocalEmbedder, SearchResult, Searcher,
 };
@@ -17,6 +19,13 @@ use codex::*;
 const AIMEM_PROTOCOL: &str = "IMPORTANT — AiMem Memory Protocol:\n1. ON WAKE-UP: Call aimem_status to load the AiMem overview + AAAK spec.\n2. BEFORE RESPONDING about any person, project, or past event: call aimem_search FIRST. Never guess — verify.\n3. IF UNSURE about a fact: say 'let me check' and query AiMem. Wrong is worse than slow.\n4. STORAGE is not memory; storage + retrieval protocol is memory.";
 
 const AAAK_SPEC: &str = "AAAK is AiMem's compressed memory dialect.\n- ENTITIES: short uppercase codes\n- EMOTIONS: *markers* inline\n- STRUCTURE: compact pipe-separated fields\n- DATES: ISO-8601\nRead it naturally; write it tightly.";
+
+fn is_embedding_profile_mismatch(err: &DbError) -> bool {
+    matches!(
+        err,
+        DbError::EmbeddingDimensionMismatch { .. } | DbError::EmbeddingModelMismatch { .. }
+    )
+}
 
 struct ServerState {
     db: AimemDb,
@@ -171,17 +180,23 @@ impl ServerState {
         let semantic_matches = match self.ensure_embedder().await {
             Ok(embedder) => {
                 let searcher = Searcher::new(self.db.clone(), embedder);
-                searcher
-                    .find_duplicates(content, threshold, limit)
-                    .await?
-                    .into_iter()
-                    .collect::<Vec<_>>()
+                match searcher.find_duplicates(content, threshold, limit).await {
+                    Ok(matches) => Ok(matches),
+                    Err(err) => match &err {
+                        SearchError::Embed(_) | SearchError::EmbedderUnavailable => Err(err.into()),
+                        SearchError::Db(db_err) if is_embedding_profile_mismatch(db_err) => {
+                            Err(err.into())
+                        }
+                        _ => return Err(err.into()),
+                    },
+                }
             }
-            Err(err) => {
-                tracing::warn!("duplicate semantic check unavailable: {err}");
-                Vec::new()
-            }
-        };
+            Err(err) => Err(err),
+        }
+        .unwrap_or_else(|err| {
+            tracing::warn!("duplicate semantic check unavailable: {err}");
+            Vec::new()
+        });
 
         Ok(json!({
             "is_duplicate": !exact_matches.is_empty() || !semantic_matches.is_empty(),
@@ -213,7 +228,8 @@ impl ServerState {
             }));
         }
 
-        let (embedding, embedding_error, embedding_profile) = match self.ensure_embedder().await {
+        let (embedding, mut embedding_error, embedding_profile) = match self.ensure_embedder().await
+        {
             Ok(embedder) => {
                 let profile = Some((
                     embedder.provider_name().to_string(),
@@ -240,21 +256,31 @@ impl ServerState {
             drawer = drawer.with_source_file(source_file);
         }
 
-        let inserted = if let (Some(embedding), Some((provider, model))) =
+        let (inserted, embedding_stored) = if let (Some(embedding), Some((provider, model))) =
             (embedding.as_deref(), embedding_profile.as_ref())
         {
-            self.db
+            match self
+                .db
                 .insert_drawer_with_profile(&drawer, Some(embedding), provider, model)
-                .await?
+                .await
+            {
+                Ok(inserted) => (inserted, inserted),
+                Err(err) if is_embedding_profile_mismatch(&err) => {
+                    tracing::warn!("drawer embedding incompatible, storing text only: {err}");
+                    embedding_error = Some(err.to_string());
+                    (self.db.insert_drawer(&drawer, None).await?, false)
+                }
+                Err(err) => return Err(err.into()),
+            }
         } else {
-            self.db.insert_drawer(&drawer, embedding.as_deref()).await?
+            (self.db.insert_drawer(&drawer, None).await?, false)
         };
 
         Ok(json!({
             "added": inserted,
             "duplicate": false,
             "drawer": drawer_to_json(drawer),
-            "embedding_stored": embedding.is_some(),
+            "embedding_stored": embedding_stored,
             "embedding_error": embedding_error,
         }))
     }
@@ -1206,13 +1232,56 @@ fn error_response(id: Value, code: i64, message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use aimem_core::{ContentPart, embedder::EmbedError};
+    use std::{fs, future::Future, pin::Pin};
+
+    struct TestEmbedder {
+        fail: bool,
+    }
+
+    impl Embedder for TestEmbedder {
+        fn embed<'a, 'b, 'async_trait>(
+            &'a self,
+            inputs: &'b [Vec<ContentPart>],
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<Vec<f32>>, EmbedError>> + Send + 'async_trait>>
+        where
+            'a: 'async_trait,
+            'b: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async move {
+                if self.fail {
+                    return Err(EmbedError::Local(anyhow::anyhow!("test inference failure")));
+                }
+                Ok(vec![vec![1.0, 0.0]; inputs.len()])
+            })
+        }
+
+        fn dimension(&self) -> usize {
+            2
+        }
+
+        fn provider_name(&self) -> &str {
+            "test"
+        }
+
+        fn model_name(&self) -> &str {
+            "fixed"
+        }
+    }
 
     async fn test_state() -> ServerState {
         let db = AimemDb::memory()
             .await
             .expect("failed to open test database");
         ServerState::new(db, PathBuf::from(":memory:"), false)
+    }
+
+    async fn test_state_with_embedder(fail: bool) -> ServerState {
+        let mut state = test_state().await;
+        state.embedder_loading_enabled = true;
+        *state.embedder.get_mut() = Some(Arc::new(TestEmbedder { fail }));
+        state
     }
 
     async fn seed_drawer(state: &ServerState) -> String {
@@ -1370,6 +1439,149 @@ mod tests {
         assert_eq!(parsed["added"], true);
         assert_eq!(parsed["duplicate"], false);
         assert_eq!(state.db.drawer_count().await.expect("drawer count"), 1);
+    }
+
+    #[tokio::test]
+    async fn add_drawer_stores_text_without_changing_incompatible_embedding_profile() {
+        for (vector, model, expected_error) in [
+            (&[1.0, 0.0][..], "other", "Embedding model mismatch"),
+            (
+                &[1.0, 0.0, 0.0][..],
+                "fixed",
+                "Embedding dimension mismatch",
+            ),
+        ] {
+            let state = test_state_with_embedder(false).await;
+            let existing = Drawer::new("existing", "demo_app", "backend", "Existing text", "test");
+            assert!(
+                state
+                    .db
+                    .insert_drawer_with_profile(&existing, Some(vector), "test", model)
+                    .await
+                    .unwrap()
+            );
+            let profile = state.db.embedding_profile().await.unwrap();
+            let content = "新的有效文字";
+
+            let reply = call_tool(
+                &state,
+                "aimem_add_drawer",
+                json!({
+                    "wing": "demo_app", "room": "backend", "content": content,
+                }),
+            )
+            .await;
+
+            assert_eq!(reply["added"], true);
+            assert_eq!(reply["duplicate"], false);
+            assert_eq!(reply["drawer"]["content"], content);
+            assert_eq!(reply["embedding_stored"], false);
+            assert!(
+                reply["embedding_error"]
+                    .as_str()
+                    .unwrap()
+                    .contains(expected_error)
+            );
+            assert_eq!(state.db.embedding_profile().await.unwrap(), profile);
+
+            let conn = state.db.conn().unwrap();
+            let mut rows = conn
+                .query(
+                    "SELECT embedding FROM drawers WHERE content = ?1",
+                    [content],
+                )
+                .await
+                .unwrap();
+            let stored = rows.next().await.unwrap().expect("new drawer persisted");
+            assert!(matches!(stored.get_value(0).unwrap(), turso::Value::Null));
+        }
+    }
+
+    #[tokio::test]
+    async fn add_drawer_stores_text_on_inference_failure_and_preserves_exact_dedup() {
+        let state = test_state_with_embedder(true).await;
+        let content = "Save text when embedding inference fails.";
+
+        let reply = state
+            .tool_add_drawer("demo_app", "backend", content, None, None)
+            .await
+            .unwrap();
+        assert_eq!(reply["added"], true);
+        assert_eq!(reply["embedding_stored"], false);
+        assert!(
+            reply["embedding_error"]
+                .as_str()
+                .unwrap()
+                .contains("test inference failure")
+        );
+
+        let duplicate = state
+            .tool_add_drawer("demo_app", "other", content, None, None)
+            .await
+            .unwrap();
+        assert_eq!(duplicate["added"], false);
+        assert_eq!(duplicate["duplicate"], true);
+        assert_eq!(
+            duplicate["matches"]["exact_matches"][0]["id"],
+            reply["drawer"]["id"]
+        );
+        assert_eq!(state.db.drawer_count().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn add_drawer_preserves_semantic_dedup_with_compatible_embeddings() {
+        let state = test_state_with_embedder(false).await;
+        let reply = state
+            .tool_add_drawer("demo_app", "backend", "First text", None, None)
+            .await
+            .unwrap();
+        assert_eq!(reply["added"], true);
+        assert_eq!(reply["embedding_stored"], true);
+        assert_eq!(reply["embedding_error"], Value::Null);
+
+        let duplicate = state
+            .tool_add_drawer(
+                "another_app",
+                "other",
+                "Different text, same vector",
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(duplicate["added"], false);
+        assert_eq!(duplicate["duplicate"], true);
+        assert_eq!(
+            duplicate["matches"]["semantic_matches"][0]["id"],
+            reply["drawer"]["id"]
+        );
+        assert_eq!(state.db.drawer_count().await.unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn add_drawer_propagates_database_failure_during_semantic_dedup() {
+        let state = test_state_with_embedder(false).await;
+        state
+            .db
+            .conn()
+            .unwrap()
+            .execute(
+                "INSERT INTO aimem_meta (key, value) VALUES ('embedding_dim', 'invalid')",
+                (),
+            )
+            .await
+            .unwrap();
+
+        let err = state
+            .tool_add_drawer("demo_app", "backend", "New text", None, None)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            err.downcast_ref::<SearchError>(),
+            Some(SearchError::Db(DbError::Conversion(_)))
+        ));
+        assert_eq!(state.db.drawer_count().await.unwrap(), 0);
     }
 
     #[tokio::test]

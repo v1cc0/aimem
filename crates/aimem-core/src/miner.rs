@@ -241,24 +241,10 @@ impl Miner {
                 continue;
             }
 
-            // Optionally embed all chunks at once (batch is faster)
-            let embeddings: Vec<Option<Vec<f32>>> = if let Some(ref emb) = self.embedder {
-                let inputs: Vec<Vec<ContentPart>> =
-                    chunks.iter().map(|c| vec![ContentPart::text(c)]).collect();
-                match emb.embed(&inputs).await {
-                    Ok(vecs) => vecs.into_iter().map(Some).collect(),
-                    Err(e) => {
-                        tracing::warn!("embedding failed for {source}: {e}");
-                        vec![None; chunks.len()]
-                    }
-                }
-            } else {
-                vec![None; chunks.len()]
-            };
-
+            let embeddings = embed_chunks(self.embedder.as_deref(), &chunks, &source).await;
             let now = chrono::Utc::now().to_rfc3339();
             let mut file_drawers = 0usize;
-            for (i, (chunk, embedding)) in chunks.iter().zip(embeddings.iter()).enumerate() {
+            for (i, chunk) in chunks.iter().enumerate() {
                 let id = drawer_id(&wing, &room, &source, i);
                 let drawer = Drawer::new(
                     id,
@@ -270,19 +256,19 @@ impl Miner {
                 .with_source_file(source.clone())
                 .with_chunk_index(i as i64)
                 .with_filed_at(now.clone());
-                let inserted = if let (Some(embedding), Some(embedder)) =
-                    (embedding.as_deref(), self.embedder.as_ref())
+                let inserted = if let (Some(vectors), Some(embedder)) =
+                    (embeddings.as_ref(), self.embedder.as_ref())
                 {
                     self.db
                         .insert_drawer_with_profile(
                             &drawer,
-                            Some(embedding),
+                            Some(&vectors[i]),
                             embedder.provider_name(),
                             embedder.model_name(),
                         )
                         .await?
                 } else {
-                    self.db.insert_drawer(&drawer, embedding.as_deref()).await?
+                    self.db.insert_drawer(&drawer, None).await?
                 };
                 if inserted {
                     file_drawers += 1;
@@ -305,6 +291,37 @@ impl Miner {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+pub(crate) async fn embed_chunks(
+    embedder: Option<&dyn Embedder>,
+    chunks: &[String],
+    source: &str,
+) -> Option<Vec<Vec<f32>>> {
+    let embedder = embedder?;
+    if chunks.is_empty() {
+        return None;
+    }
+    let inputs: Vec<_> = chunks
+        .iter()
+        .map(|text| vec![ContentPart::text(text)])
+        .collect();
+    match embedder.embed(&inputs).await {
+        Ok(vectors) if vectors.len() == chunks.len() => Some(vectors),
+        Ok(vectors) => {
+            tracing::warn!(
+                source,
+                expected = chunks.len(),
+                actual = vectors.len(),
+                "embedding batch size mismatch; storing text only"
+            );
+            None
+        }
+        Err(err) => {
+            tracing::warn!("embedding failed for {source}: {err}; storing text only");
+            None
+        }
+    }
+}
 
 /// Scan a project directory for all readable files.
 pub fn scan_files(project_dir: &Path) -> Vec<PathBuf> {
@@ -357,7 +374,6 @@ pub fn detect_room(
         .unwrap_or_default()
         .to_string_lossy()
         .to_lowercase();
-    let content_lower = &content[..content.len().min(2000)].to_lowercase();
     let path_parts: Vec<&str> = relative.split('/').collect();
 
     // Priority 1: directory component
@@ -379,24 +395,17 @@ pub fn detect_room(
     }
 
     // Priority 3: keyword scoring
+    let content_lower = content[..content.floor_char_boundary(2000)].to_lowercase();
     let mut scores: Vec<(usize, &str)> = rooms
         .iter()
         .map(|r| {
-            let mut score = 0usize;
-            let all_kw: Vec<String> = r
+            let score = r
                 .keywords
                 .iter()
                 .chain(std::iter::once(&r.name))
-                .cloned()
-                .collect();
-            for kw in &all_kw {
-                let kw_lower = kw.to_lowercase();
-                let mut pos = 0;
-                while let Some(idx) = content_lower[pos..].find(kw_lower.as_str()) {
-                    score += 1;
-                    pos += idx + kw_lower.len();
-                }
-            }
+                .filter(|kw| !kw.is_empty())
+                .map(|kw| content_lower.matches(kw.to_lowercase().as_str()).count())
+                .sum();
             (score, r.name.as_str())
         })
         .collect();
@@ -421,7 +430,7 @@ pub fn chunk_text(content: &str) -> Vec<String> {
     let mut start = 0usize;
 
     while start < content.len() {
-        let end = (start + CHUNK_SIZE).min(content.len());
+        let end = content.floor_char_boundary(start + CHUNK_SIZE);
 
         // Try to break at paragraph boundary
         let end = if end < content.len() {
@@ -458,7 +467,7 @@ pub fn chunk_text(content: &str) -> Vec<String> {
 
         // Advance with overlap
         start = if end < content.len() {
-            end.saturating_sub(CHUNK_OVERLAP)
+            content.floor_char_boundary(end.saturating_sub(CHUNK_OVERLAP))
         } else {
             end
         };
@@ -488,6 +497,55 @@ mod tests {
         for c in &chunks {
             assert!(c.len() <= CHUNK_SIZE + CHUNK_OVERLAP);
         }
+    }
+
+    #[test]
+    fn chunk_text_handles_unicode_boundaries() {
+        for (marker, offset, first_end, next_start) in [
+            (
+                "日本語",
+                CHUNK_SIZE - 1,
+                CHUNK_SIZE - 1,
+                CHUNK_SIZE - 1 - CHUNK_OVERLAP,
+            ),
+            (
+                "🙂",
+                CHUNK_SIZE - CHUNK_OVERLAP - 1,
+                CHUNK_SIZE,
+                CHUNK_SIZE - CHUNK_OVERLAP - 1,
+            ),
+        ] {
+            let text = format!(
+                "{}{marker}{}tail",
+                "a".repeat(offset),
+                "b".repeat(CHUNK_SIZE)
+            );
+            let chunks = chunk_text(&text);
+            assert_eq!(chunks[0], text[..first_end]);
+            assert!(chunks[1].starts_with(&text[next_start..first_end]));
+            assert!(chunks[1].contains(marker));
+            assert!(chunks.last().unwrap().ends_with("tail"));
+            assert!(chunks.iter().all(|chunk| chunk.len() <= CHUNK_SIZE));
+        }
+    }
+
+    #[test]
+    fn detect_room_handles_unicode_boundaries() {
+        let prefix = format!("database {}", "x".repeat(1999 - "database ".len()));
+        let rooms = [RoomDef {
+            name: "backend".into(),
+            description: String::new(),
+            keywords: vec![String::new(), "database".into()],
+        }];
+        assert_eq!(
+            detect_room(
+                Path::new("/proj/main.rs"),
+                &format!("{prefix}中文"),
+                &rooms,
+                Path::new("/proj")
+            ),
+            "backend"
+        );
     }
 
     #[test]

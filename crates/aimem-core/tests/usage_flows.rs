@@ -1,10 +1,104 @@
-use std::fs;
+use std::{fs, sync::Arc};
 
 use aimem_core::{
-    AimemDb, KnowledgeGraph, Miner, Searcher, convo::ConvoMiner, layers::l1_generate,
+    AimemDb, ContentPart, Embedder, KnowledgeGraph, Miner, Searcher, convo::ConvoMiner,
+    embedder::EmbedError, layers::l1_generate,
 };
 use anyhow::Result;
+use async_trait::async_trait;
 use tempfile::tempdir;
+
+struct BatchEmbedder(isize);
+
+#[async_trait]
+impl Embedder for BatchEmbedder {
+    async fn embed(&self, inputs: &[Vec<ContentPart>]) -> Result<Vec<Vec<f32>>, EmbedError> {
+        Ok(vec![
+            vec![1.0, 0.0];
+            inputs.len().saturating_add_signed(self.0)
+        ])
+    }
+
+    fn dimension(&self) -> usize {
+        2
+    }
+
+    fn provider_name(&self) -> &str {
+        "test"
+    }
+
+    fn model_name(&self) -> &str {
+        "batch"
+    }
+}
+
+const END_MARKER: &str = "retainedendmarker";
+
+async fn assert_mined_batch(
+    db: AimemDb,
+    wing: &str,
+    room: &str,
+    count_offset: isize,
+) -> Result<()> {
+    let mut drawers = db.fetch_drawers(Some(wing), Some(room), 10).await?;
+    drawers.sort_by_key(|drawer| drawer.chunk_index);
+    assert_eq!(drawers.len(), 3, "vector count offset: {count_offset}");
+    assert!(drawers[2].content.ends_with(END_MARKER));
+    assert_eq!(
+        db.embedding_dimension().await?,
+        (count_offset == 0).then_some(2)
+    );
+    let hits = Searcher::keyword_only(db)
+        .keyword_search(END_MARKER, Some(wing), Some(room), 5)
+        .await?;
+    assert!(hits.iter().any(|drawer| drawer.id == drawers[2].id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn project_miner_preserves_text_with_wrong_embedding_batch_size() -> Result<()> {
+    let temp = tempdir()?;
+    fs::write(temp.path().join("aimem.yaml"), "wing: project\n")?;
+    fs::write(
+        temp.path().join("notes.md"),
+        format!("{}{END_MARKER}", "local notes ".repeat(145)),
+    )?;
+
+    for count_offset in [-1, 1, 0] {
+        let db = AimemDb::memory().await?;
+        let miner = Miner::new(db.clone(), Some(Arc::new(BatchEmbedder(count_offset))));
+        let stats = miner.mine(temp.path(), None, "test", 0, false).await?;
+        assert_eq!(
+            stats.drawers_added, 3,
+            "vector count offset: {count_offset}"
+        );
+        assert_mined_batch(db, "project", "general", count_offset).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn convo_miner_preserves_text_with_wrong_embedding_batch_size() -> Result<()> {
+    let temp = tempdir()?;
+    fs::write(
+        temp.path().join("session.txt"),
+        format!("{}{END_MARKER}", "local transcript ".repeat(100)),
+    )?;
+
+    for count_offset in [-1, 1, 0] {
+        let db = AimemDb::memory().await?;
+        let miner = ConvoMiner::new(db.clone(), Some(Arc::new(BatchEmbedder(count_offset))));
+        let stats = miner
+            .mine(temp.path(), "chat", "archive", "test", 0, false)
+            .await?;
+        assert_eq!(
+            stats.drawers_added, 3,
+            "vector count offset: {count_offset}"
+        );
+        assert_mined_batch(db, "chat", "archive", count_offset).await?;
+    }
+    Ok(())
+}
 
 #[tokio::test]
 async fn project_mining_and_keyword_search_flow_works() -> Result<()> {

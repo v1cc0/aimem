@@ -60,7 +60,7 @@ impl KnowledgeGraph {
     /// Add a triple (subject → predicate → object).
     ///
     /// Auto-creates entity nodes if they don't exist.
-    /// Returns the triple ID, or the existing ID if an identical active triple exists.
+    /// Returns the existing ID if the normalized triple and both validity bounds match.
     pub async fn add_triple(
         &self,
         subject: &str,
@@ -69,21 +69,26 @@ impl KnowledgeGraph {
         valid_from: Option<&str>,
         valid_to: Option<&str>,
     ) -> Result<String, DbError> {
-        // Ensure entities exist
-        self.add_entity(subject, "unknown", None).await?;
-        self.add_entity(object, "unknown", None).await?;
-
         let sub_id = entity_id(subject);
         let obj_id = entity_id(object);
         let pred = normalize_predicate(predicate);
 
-        // Dedup: if an identical active triple exists, return its ID
+        self.db.ensure_entity(&sub_id, subject).await?;
+        self.db.ensure_entity(&obj_id, object).await?;
+
         let conn = self.db.read_conn()?;
         let mut existing = conn
             .query(
                 "SELECT id FROM triples \
-                 WHERE subject = ?1 AND predicate = ?2 AND object = ?3 AND valid_to IS NULL",
-                [sub_id.as_str(), pred.as_str(), obj_id.as_str()],
+                 WHERE subject = ?1 AND predicate = ?2 AND object = ?3 \
+                 AND valid_from IS ?4 AND valid_to IS ?5 LIMIT 1",
+                turso::params![
+                    sub_id.as_str(),
+                    pred.as_str(),
+                    obj_id.as_str(),
+                    valid_from,
+                    valid_to
+                ],
             )
             .await?;
         if let Some(row) = existing.next().await? {
@@ -140,33 +145,35 @@ impl KnowledgeGraph {
     /// Get all relationships for an entity.
     ///
     /// * `direction` — `"outgoing"` (entity→?), `"incoming"` (?→entity), `"both"`
-    /// * `as_of`     — only facts valid at this date (YYYY-MM-DD)
+    /// * `as_of`     — only facts valid at this date (YYYY-MM-DD), or all history if `None`
     pub async fn query_entity(
         &self,
         name: &str,
         as_of: Option<&str>,
         direction: &str,
     ) -> Result<Vec<Triple>, DbError> {
+        let direction_filter = match direction {
+            "outgoing" => "subject = ?1",
+            "incoming" => "object = ?1",
+            "both" => "subject = ?1 OR object = ?1",
+            _ => return Ok(Vec::new()),
+        };
         let eid = entity_id(name);
         let conn = self.db.read_conn()?;
+        let sql = format!(
+            "SELECT id, subject, predicate, object, valid_from, valid_to, \
+             confidence, source_closet, source_file, extracted_at \
+             FROM triples WHERE ({direction_filter}) \
+             AND (?2 IS NULL OR ((valid_from IS NULL OR valid_from <= ?2) \
+                            AND (valid_to IS NULL OR valid_to >= ?2)))"
+        );
+        let mut rows = conn
+            .query(&sql, turso::params![eid.as_str(), as_of])
+            .await?;
         let mut results = Vec::new();
-
-        if direction == "outgoing" || direction == "both" {
-            let sql = build_entity_query("subject", as_of);
-            let mut rows = conn.query(&sql, [eid.as_str()]).await?;
-            while let Some(row) = rows.next().await? {
-                results.push(row_to_triple(&row)?);
-            }
+        while let Some(row) = rows.next().await? {
+            results.push(row_to_triple(&row)?);
         }
-
-        if direction == "incoming" || direction == "both" {
-            let sql = build_entity_query("object", as_of);
-            let mut rows = conn.query(&sql, [eid.as_str()]).await?;
-            while let Some(row) = rows.next().await? {
-                results.push(row_to_triple(&row)?);
-            }
-        }
-
         Ok(results)
     }
 
@@ -250,21 +257,6 @@ fn normalize_predicate(pred: &str) -> String {
     pred.to_lowercase().replace(' ', "_")
 }
 
-fn build_entity_query(col: &str, as_of: Option<&str>) -> String {
-    let mut q = format!(
-        "SELECT id, subject, predicate, object, valid_from, valid_to, \
-         confidence, source_closet, source_file, extracted_at \
-         FROM triples WHERE {col} = ?1"
-    );
-    if let Some(date) = as_of {
-        q.push_str(&format!(
-            " AND (valid_from IS NULL OR valid_from <= '{date}') \
-             AND (valid_to IS NULL OR valid_to >= '{date}')"
-        ));
-    }
-    q
-}
-
 fn row_to_triple(row: &turso::Row) -> Result<Triple, DbError> {
     let valid_to_str = val_opt_str(row, 5);
     Ok(Triple {
@@ -308,4 +300,155 @@ async fn query_count(conn: &turso::Connection, sql: &str) -> Result<i64, DbError
         .and_then(|r| r.get_value(0).ok())
         .and_then(|v| v.as_integer().copied())
         .unwrap_or(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn entity_fields(db: &AimemDb, id: &str) -> [String; 4] {
+        let conn = db.read_conn().unwrap();
+        let mut rows = conn
+            .query(
+                "SELECT name, type, properties, created_at FROM entities WHERE id = ?1",
+                [id],
+            )
+            .await
+            .unwrap();
+        let row = rows.next().await.unwrap().unwrap();
+        std::array::from_fn(|i| row.get(i).unwrap())
+    }
+
+    #[tokio::test]
+    async fn add_triple_creates_missing_entities_without_overwriting_existing_metadata() {
+        let db = AimemDb::memory().await.unwrap();
+        let kg = KnowledgeGraph::new(db.clone());
+        let props = serde_json::json!({"role": "maintainer"});
+        let alice = kg
+            .add_entity("Alice's Team", "team", Some(props.clone()))
+            .await
+            .unwrap();
+        let original = entity_fields(&db, &alice).await;
+        assert_eq!(original[..3], ["Alice's Team", "team", &props.to_string()]);
+
+        kg.add_triple("ALICES TEAM", "mentors", "Bob", None, None)
+            .await
+            .unwrap();
+        assert_eq!(entity_fields(&db, &alice).await, original);
+        let bob = entity_fields(&db, "bob").await;
+        assert_eq!(bob[..3], ["Bob", "unknown", "{}"]);
+
+        kg.add_triple("BOB", "reports to", "alices team", None, None)
+            .await
+            .unwrap();
+        assert_eq!(entity_fields(&db, &alice).await, original);
+        assert_eq!(entity_fields(&db, "bob").await, bob);
+
+        assert_eq!(kg.add_entity("BOB", "person", None).await.unwrap(), "bob");
+        assert_eq!(
+            entity_fields(&db, "bob").await[..3],
+            ["BOB", "person", "{}"]
+        );
+    }
+
+    #[tokio::test]
+    async fn add_triple_replays_only_matching_normalized_triples_and_bounds() {
+        let kg = KnowledgeGraph::new(AimemDb::memory().await.unwrap());
+        let jan = Some("2026-01-01");
+        let feb = Some("2026-02-01");
+        let mar = Some("2026-03-01");
+        let apr = Some("2026-04-01");
+        let windows = [
+            (None, None),
+            (jan, None),
+            (feb, None),
+            (jan, mar),
+            (jan, apr),
+            (None, mar),
+        ];
+        let mut history = Vec::new();
+        for (from, to) in windows {
+            let id = kg
+                .add_triple("Alice Smith", "Works On", "AiMem", from, to)
+                .await
+                .unwrap();
+            assert!(history.iter().all(|(earlier, _, _)| earlier != &id));
+            history.push((id, from, to));
+        }
+        for (id, from, to) in &history {
+            let replay = kg
+                .add_triple("ALICE_SMITH", "works_on", "aimem", *from, *to)
+                .await
+                .unwrap();
+            assert_eq!(&replay, id);
+        }
+
+        let facts = kg
+            .query_entity("Alice Smith", None, "outgoing")
+            .await
+            .unwrap();
+        assert_eq!(facts.len(), history.len());
+        for (id, from, to) in history {
+            let fact = facts.iter().find(|fact| fact.id == id).unwrap();
+            assert_eq!(fact.valid_from.as_deref(), from);
+            assert_eq!(fact.valid_to.as_deref(), to);
+        }
+    }
+
+    #[tokio::test]
+    async fn query_entity_filters_historical_directions_and_counts_self_triples_once() {
+        let kg = KnowledgeGraph::new(AimemDb::memory().await.unwrap());
+        for (subject, predicate, object, from, to) in [
+            (
+                "Alice",
+                "self",
+                "Alice",
+                Some("2026-02-01"),
+                Some("2026-02-01"),
+            ),
+            ("Alice", "out", "Bob", None, None),
+            ("Bob", "in", "Alice", None, Some("2026-02-01")),
+            ("Alice", "future", "Bob", Some("2026-02-02"), None),
+            ("Bob", "expired", "Alice", None, Some("2026-01-31")),
+            ("Bob", "other", "Bob", None, None),
+        ] {
+            kg.add_triple(subject, predicate, object, from, to)
+                .await
+                .unwrap();
+        }
+        for (date, direction, expected) in [
+            (Some("2026-02-01"), "outgoing", &["out", "self"][..]),
+            (Some("2026-02-01"), "incoming", &["in", "self"][..]),
+            (Some("2026-02-01"), "both", &["in", "out", "self"][..]),
+            (
+                None,
+                "both",
+                &["expired", "future", "in", "out", "self"][..],
+            ),
+            (None, "unknown", &[][..]),
+        ] {
+            let facts = kg.query_entity("Alice", date, direction).await.unwrap();
+            let mut predicates: Vec<_> = facts.iter().map(|fact| fact.predicate.as_str()).collect();
+            predicates.sort_unstable();
+            assert_eq!(
+                predicates, expected,
+                "date: {date:?}, direction: {direction}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn query_entity_binds_as_of_as_a_literal_value() {
+        let kg = KnowledgeGraph::new(AimemDb::memory().await.unwrap());
+        let id = kg
+            .add_triple("Alice", "knows", "Bob", None, None)
+            .await
+            .unwrap();
+        let facts = kg
+            .query_entity("Alice", Some("2026-02-01'"), "both")
+            .await
+            .unwrap();
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].id, id);
+    }
 }

@@ -859,6 +859,21 @@ impl AimemDb {
         .await
     }
 
+    pub(crate) async fn ensure_entity(&self, id: &str, name: &str) -> DbResult<()> {
+        let created_at = chrono::Utc::now().to_rfc3339();
+        let created_at = created_at.as_str();
+        self.with_write_retry("ensure_entity", move |conn| async move {
+            conn.execute(
+                "INSERT INTO entities (id, name, created_at) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(id) DO NOTHING",
+                [id, name, created_at],
+            )
+            .await?;
+            Ok(())
+        })
+        .await
+    }
+
     /// Insert a triple (ignore if already exists).
     pub async fn insert_triple(&self, triple: &Triple) -> DbResult<bool> {
         self.with_write_retry("insert_triple", move |conn| async move {

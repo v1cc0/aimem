@@ -18,8 +18,8 @@ use walkdir::WalkDir;
 use crate::{
     db::{AimemDb, DbError},
     embedder::{EmbedError, Embedder},
-    miner::{MIN_CHUNK, chunk_text},
-    types::{ContentPart, Drawer},
+    miner::{MIN_CHUNK, chunk_text, embed_chunks},
+    types::Drawer,
 };
 
 #[derive(Debug, Error)]
@@ -134,22 +134,9 @@ impl ConvoMiner {
                 continue;
             }
 
-            let embeddings: Vec<Option<Vec<f32>>> = if let Some(ref emb) = self.embedder {
-                let inputs: Vec<Vec<ContentPart>> =
-                    chunks.iter().map(|c| vec![ContentPart::text(c)]).collect();
-                match emb.embed(&inputs).await {
-                    Ok(vecs) => vecs.into_iter().map(Some).collect(),
-                    Err(e) => {
-                        tracing::warn!("embedding failed for {source}: {e}");
-                        vec![None; chunks.len()]
-                    }
-                }
-            } else {
-                vec![None; chunks.len()]
-            };
-
+            let embeddings = embed_chunks(self.embedder.as_deref(), &chunks, &source).await;
             let now = chrono::Utc::now().to_rfc3339();
-            for (i, (chunk, embedding)) in chunks.iter().zip(embeddings.iter()).enumerate() {
+            for (i, chunk) in chunks.iter().enumerate() {
                 let id = {
                     let input = format!("{wing}{room}{source}{i}");
                     let digest = md5::compute(input.as_bytes());
@@ -165,19 +152,19 @@ impl ConvoMiner {
                 .with_source_file(source.clone())
                 .with_chunk_index(i as i64)
                 .with_filed_at(now.clone());
-                let inserted = if let (Some(embedding), Some(embedder)) =
-                    (embedding.as_deref(), self.embedder.as_ref())
+                let inserted = if let (Some(vectors), Some(embedder)) =
+                    (embeddings.as_ref(), self.embedder.as_ref())
                 {
                     self.db
                         .insert_drawer_with_profile(
                             &drawer,
-                            Some(embedding),
+                            Some(&vectors[i]),
                             embedder.provider_name(),
                             embedder.model_name(),
                         )
                         .await?
                 } else {
-                    self.db.insert_drawer(&drawer, embedding.as_deref()).await?
+                    self.db.insert_drawer(&drawer, None).await?
                 };
                 if inserted {
                     stats.drawers_added += 1;
