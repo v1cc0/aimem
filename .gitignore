@@ -1,7 +1,17 @@
+
+# packages
 target/
-.fastembed_cache/
-PROGRESS.md
-INCIDENTS.md
+node_modules/
+
+# local dev config
+.pi/
+.dev.vars
+.env
+.env.local
+config.toml
+
+# agent files
 AGENTS.md
-CLAUDE.md
-GEMINI.md
+PROGRESS.md
+PROGRESS.md.lastround
+INCIDENTS.md
