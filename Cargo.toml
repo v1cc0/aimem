@@ -18,7 +18,7 @@ repository = "https://github.com/v1cc0/aimem"
 aimem-core = { version = "0.5.2", path = "crates/aimem-core" }
 
 # shortcut: use the prerelease for the upstream FTS build fix until a stable release includes it.
-turso = { version = "0.9.0-pre.9", default-features = false, features = ["fts"] }
+turso = { version = "0.9.0-pre.10", default-features = false, features = ["fts"] }
 
 # Async
 tokio = { version = "1", features = ["full"] }
