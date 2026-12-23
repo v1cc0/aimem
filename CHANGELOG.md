@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Fixed a Turso query-planning error that made Wing and Room searches fall back from scored full-text search. The result limit is applied after filtering.
+
 ## [0.5.5] - 2026-12-23
 
 ### Changed

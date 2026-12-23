@@ -50,6 +50,46 @@ fn embed_text(text: &str) -> Vec<f32> {
 }
 
 #[tokio::test]
+async fn keyword_fts_applies_scope_before_limit() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    let db = AimemDb::open(dir.path().join("aimem.db")).await?;
+    for (id, wing, room, content) in [
+        (
+            "target",
+            "project",
+            "decisions",
+            "We chose Turso for text search.",
+        ),
+        ("same_wing", "project", "notes", "Turso Turso Turso Turso"),
+        ("same_room", "other", "decisions", "Turso Turso Turso"),
+        (
+            "unscoped",
+            "other",
+            "notes",
+            "Turso Turso Turso Turso Turso Turso Turso Turso",
+        ),
+    ] {
+        db.insert_drawer(&Drawer::new(id, wing, room, content, "tester"), None)
+            .await?;
+    }
+
+    let searcher = Searcher::keyword_only(db);
+    for (wing, room, expected) in [
+        (None, None, "unscoped"),
+        (Some("project"), None, "same_wing"),
+        (None, Some("decisions"), "same_room"),
+        (Some("project"), Some("decisions"), "target"),
+    ] {
+        // Exercise the FTS branch directly so a keyword fallback cannot hide a failure.
+        let hits = searcher.keyword_fts_search("Turso", wing, room, 1).await?;
+        assert_eq!(hits.len(), 1, "{wing:?}/{room:?}");
+        assert_eq!(hits[0].drawer.id, expected, "{wing:?}/{room:?}");
+        assert!(hits[0].score > 0.0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn keyword_search_scored_backfills_missing_fts_rows_on_reopen() -> anyhow::Result<()> {
     let dir = tempdir()?;
     let db_path = dir.path().join("aimem.db");

@@ -421,11 +421,12 @@ fn build_keyword_fts_sql(wing: Option<&str>, room: Option<&str>) -> String {
         (Some(_), None) | (None, Some(_)) => "?3",
         (None, None) => "?2",
     };
+    // Keep the FTS index driving the join, even when drawers has a scope filter.
     format!(
         "SELECT d.id, d.wing, d.room, d.content, d.parts, d.source_file, d.chunk_index, d.added_by, d.filed_at, \
          fts_score(search_text, ?1) AS score \
          FROM drawers_fts \
-         JOIN drawers d ON d.id = drawers_fts.drawer_id \
+         CROSS JOIN drawers d ON d.id = drawers_fts.drawer_id \
          WHERE fts_match(search_text, ?1) {filter} \
          ORDER BY score DESC LIMIT {limit_param}"
     )
