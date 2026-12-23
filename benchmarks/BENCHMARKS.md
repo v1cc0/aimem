@@ -6,6 +6,75 @@ The first committed benchmark is intentionally tiny: a 9-question English /
 Chinese / Japanese text fixture used to prove the harness and expose language
 regressions before we wire LongMemEval-scale or multimodal runs.
 
+## MCP Plain vs. RAG (AiMem 0.5.5)
+
+**Plain matched RAG on all 18 same-language questions. RAG found the right
+record in the top five for 9/9 translated questions, compared with 2/9 for
+Plain.** RAG's median warm query took about 118 ms on this machine; Plain's
+median was about 0.45 ms.
+
+### Retrieval quality
+
+Both modes searched the **same 18 drawers**, seeded once through RAG with
+verified 768-dimensional EmbeddingGemma 2 ONNX Q8 vectors. Each of the two
+existing fixtures contributes nine sessions. Questions search all nine
+sessions in their own wing/room, without a language filter. The attachment
+fixture uses supplied truth text; no files are opened or extracted. The nine
+cross-language questions translate the text fixture questions (English →
+Chinese, Chinese → Japanese, Japanese → English) and keep the original
+expected session IDs. No model-generated answers are scored.
+
+| Question set | Questions | Plain R@1 | RAG R@1 | Plain R@5 | RAG R@5 | Plain MRR@5 | RAG MRR@5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Same-language text | 9 | 9/9 | 9/9 | 9/9 | 9/9 | 1.000 | 1.000 |
+| Same-language attachment text | 9 | 9/9 | 9/9 | 9/9 | 9/9 | 1.000 | 1.000 |
+| Translated text questions | 9 | 0/9 | 2/9 | 2/9 | 9/9 | 0.050 | 0.443 |
+| **Total** | **27** | **18/27** | **20/27** | **20/27** | **27/27** | **0.683** | **0.814** |
+
+`R@k` counts questions with the expected session in the first *k* results.
+`MRR@5` averages `1 / rank` for the first correct hit, with zero for a miss.
+Repeated queries measure latency, not extra quality samples.
+
+### MCP latency
+
+Measured on 2026-12-23 with the optimized crates.io AiMem 0.5.5 build on Linux
+x86-64 (AMD Ryzen 5 5600G), with the model already cached on disk. Time is from
+sending one `aimem_search` request to receiving the response over local stdio.
+First-search timing uses a fresh server after `initialize` and `aimem_status`;
+it includes lazy model loading, not server startup or model download. Warm
+queries run sequentially in that same process. Two independent runs produced
+identical ranks; the table shows the range of their latency summaries, not a
+confidence interval. Each run alternated mode order across six paired trials
+and measured six first searches and 324 warm searches per mode.
+
+| Mode | First search p50 (ms) | Warm p50 (ms) | Warm p95 (ms) |
+| --- | ---: | ---: | ---: |
+| Plain (`--mcp`) | 0.678–0.685 | 0.454–0.456 | 5.549–5.582 |
+| RAG (`--mcp --rag`) | 955.625–964.819 | 118.157–118.321 | 123.931–126.164 |
+
+For this small fixture, Plain works well when query and source share words.
+RAG recovered seven additional translated queries within five results, but put
+only two of the nine first. Do not generalize these ratios to large databases.
+Some scoped queries triggered Turso 0.9.0-pre.10's `fts_score` error and AiMem
+used its keyword fallback. The results measure the shipped MCP behavior with
+that fallback, not isolated FTS or vector performance.
+
+### Reproduce
+
+From the repository root, with the 0.5.5 binary and its local model already in
+the Hugging Face cache:
+
+```bash
+RUST_LOG=error python3 benchmarks/mcp_modes.py /path/to/aimem
+```
+
+The [runner](mcp_modes.py) uses a temporary database and a loopback model
+endpoint to avoid downloading weights. It checks that every RAG result set
+contains vector-ranked evidence and prints per-question ranks and summary
+metrics as JSON. The recorded run sets `RUST_LOG=error` to exclude warning
+output from timing; use `RUST_LOG=warn` to see fallback diagnostics. It does not
+measure ingestion speed, concurrent clients, or first-time downloads.
+
 ## Micro tri-language benchmark
 
 Keyword-only, no embedding model:
