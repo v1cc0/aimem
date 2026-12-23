@@ -12,7 +12,7 @@ AiMem は、AI エージェント向けの検索可能なローカルメモリ�
 Cargo でのビルドには Rust 1.95 以降が必要です。CLI と MCP サーバーを crates.io からまとめてインストールできます。
 
 ```bash
-cargo install aimem-cli --version 0.5.2 --locked
+cargo install aimem-cli --version 0.5.5 --locked
 ```
 
 ## クイックスタート
@@ -40,7 +40,7 @@ aimem wake-up
 
 ## MCP
 
-**MCP の移行について：`aimem --mcp` の既定は plain モードになりました。従来どおりキーワード検索とローカルのベクトル検索を組み合わせるには、`aimem --mcp --rag` を実行してください。** このモード設定は現在のソースからビルドしたバージョン向けで、公開済みの 0.5.2 には適用されません。
+**MCP の移行について：`aimem --mcp` の既定は plain モードになりました。従来どおりキーワード検索とローカルのベクトル検索を組み合わせるには、`aimem --mcp --rag` を実行してください。**
 
 plain モードを明示するには、`aimem --mcp --plain` を実行します。`mcpServers` 形式のクライアントでは、次の設定で標準入出力を使う MCP サーバーが既定の plain モードで起動します。
 
@@ -84,16 +84,16 @@ plain モードではキーワード検索を行い、重複の判定にはテ�
 | `GEMINI_API_KEY` | CLI での取り込みと検索にリモート埋め込みを使うためのキーです。 |
 | `HF_HOME`、`HF_HUB_CACHE` | Hugging Face のモデルキャッシュの場所を指定します。 |
 
-## 0.5.2 への更新
+## 0.5.5 への更新
 
 - `aimem-cli` に MCP サーバーが含まれます。従来の単独コマンドを使っているクライアントは、上記の設定に変更してください。
-- AiMem では、全文検索のビルド修正を含む Turso `0.9.0-pre.9` を使用しています。Rust アプリケーションでも Turso に直接依存する場合は、バージョンをそろえてください。
-- MiniLM を使用していたバージョンから更新する場合は、書き込みを停止し、データベースと WAL の付随ファイルをバックアップしてください。元のテキストを別のデータベースに取り込み、EmbeddingGemma 2 のベクトルを生成します。データベースごとに埋め込みのプロバイダー、モデル、次元を統一してください。[リリースノート](https://github.com/v1cc0/aimem/releases/tag/v0.5.2) · [0.5.0 の移行手順](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md)
+- AiMem では、全文検索のビルド修正を含む Turso `0.9.0-pre.10` を使用しています。Rust アプリケーションでも Turso に直接依存する場合は、バージョンをそろえてください。
+- MiniLM を使用していたバージョンから更新する場合は、書き込みを停止し、データベースと WAL の付随ファイルをバックアップしてください。元のテキストを別のデータベースに取り込み、EmbeddingGemma 2 のベクトルを生成します。データベースごとに埋め込みのプロバイダー、モデル、次元を統一してください。[リリースノート](https://github.com/v1cc0/aimem/releases/tag/v0.5.5) · [0.5.0 の移行手順](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md)
 
 ## Rust ライブラリ
 
 ```bash
-cargo add aimem-core@0.5.2 anyhow
+cargo add aimem-core@0.5.5 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 

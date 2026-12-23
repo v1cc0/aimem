@@ -1,7 +1,5 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::File,
-    io::{BufRead, BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
@@ -12,6 +10,11 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use tempfile::tempdir;
+use tokio::{
+    fs::{self, File},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, BufWriter},
+    task::spawn_blocking,
+};
 
 #[derive(Debug, Parser)]
 #[command(name = "aimem-bench")]
@@ -64,7 +67,7 @@ impl BenchMode {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct BenchmarkCase {
     question_id: String,
     language: String,
@@ -80,7 +83,7 @@ struct BenchmarkCase {
     haystack_sessions: Vec<BenchSession>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct BenchSession {
     session_id: String,
     date: String,
@@ -89,13 +92,13 @@ struct BenchSession {
     attachments: Vec<BenchAttachment>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct BenchTurn {
     role: String,
     content: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Deserialize)]
 struct BenchAttachment {
     source_id: String,
     kind: String,
@@ -129,7 +132,7 @@ struct ResultRow {
     query_ms: u128,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize)]
 struct RankedRow {
     rank: usize,
     id: String,
@@ -205,13 +208,14 @@ async fn run_tri_memory(
         bail!("--top-k must be greater than zero");
     }
 
-    let cases = load_cases(dataset, limit)?;
+    let cases = load_cases(dataset, limit).await?;
     if cases.is_empty() {
         bail!("dataset contains no benchmark cases: {}", dataset.display());
     }
 
     if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)
+        fs::create_dir_all(parent)
+            .await
             .with_context(|| format!("creating output directory {}", parent.display()))?;
     }
     let summary_path = summary_path
@@ -221,14 +225,17 @@ async fn run_tri_memory(
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
     {
-        std::fs::create_dir_all(parent)
+        fs::create_dir_all(parent)
+            .await
             .with_context(|| format!("creating summary directory {}", parent.display()))?;
     }
 
-    let embedder = match mode {
+    let embedder: Option<Arc<dyn Embedder>> = match mode {
         BenchMode::KeywordOnly => None,
         BenchMode::Hybrid => Some(Arc::new(
-            LocalEmbedder::new().context("initializing local AiMem embedder")?,
+            spawn_blocking(LocalEmbedder::new)
+                .await?
+                .context("initializing local AiMem embedder")?,
         )),
     };
     let (embed_provider, embed_model) = embedder
@@ -242,7 +249,9 @@ async fn run_tri_memory(
         .unwrap_or_else(|| ("none".to_string(), "none".to_string()));
 
     let mut writer = BufWriter::new(
-        File::create(out).with_context(|| format!("creating result file {}", out.display()))?,
+        File::create(out)
+            .await
+            .with_context(|| format!("creating result file {}", out.display()))?,
     );
     let mut summary = Summary {
         questions: cases.len(),
@@ -257,30 +266,35 @@ async fn run_tri_memory(
     let mut by_modality = BTreeMap::<String, MetricAccumulator>::new();
     let mut by_question_type = BTreeMap::<String, MetricAccumulator>::new();
 
-    for case in &cases {
-        let row = run_case(case, mode, top_k, embedder.clone()).await?;
-        writeln!(writer, "{}", serde_json::to_string(&row)?)?;
-        accumulate(&mut overall, &row);
-        accumulate(by_language.entry(row.language.clone()).or_default(), &row);
-        accumulate(by_modality.entry(row.modality.clone()).or_default(), &row);
-        accumulate(
-            by_question_type
-                .entry(row.question_type.clone())
-                .or_default(),
-            &row,
-        );
+    let results = async {
+        for case in cases {
+            let row = run_case(case, mode, top_k, embedder.as_ref()).await?;
+            let mut line = serde_json::to_string(&row)?;
+            line.push('\n');
+            writer.write_all(line.as_bytes()).await?;
+            accumulate(&mut overall, &row);
+            accumulate_group(&mut by_language, &row.language, &row);
+            accumulate_group(&mut by_modality, &row.modality, &row);
+            accumulate_group(&mut by_question_type, &row.question_type, &row);
+        }
+        Ok::<_, anyhow::Error>(())
     }
-    writer.flush()?;
+    .await;
+    // Tokio's BufWriter discards buffered rows on drop, even if a later case failed.
+    let flushed = writer.flush().await;
+    results?;
+    flushed?;
 
     summary.overall = overall.into_summary();
     summary.by_language = into_summary_map(by_language);
     summary.by_modality = into_summary_map(by_modality);
     summary.by_question_type = into_summary_map(by_question_type);
 
-    std::fs::write(
+    fs::write(
         &summary_path,
         serde_json::to_string_pretty(&summary)? + "\n",
     )
+    .await
     .with_context(|| format!("writing summary file {}", summary_path.display()))?;
 
     println!(
@@ -298,20 +312,34 @@ async fn run_tri_memory(
 }
 
 async fn run_case(
-    case: &BenchmarkCase,
+    case: BenchmarkCase,
     mode: BenchMode,
     top_k: usize,
-    embedder: Option<Arc<LocalEmbedder>>,
+    embedder: Option<&Arc<dyn Embedder>>,
 ) -> Result<ResultRow> {
-    let dir = tempdir().context("creating per-question tempdir")?;
+    let dir = spawn_blocking(tempdir)
+        .await?
+        .context("creating per-question tempdir")?;
     let db_path = dir.path().join("aimem-bench.db");
-    let db = AimemDb::open(&db_path)
+    let result = run_case_in_db(&db_path, case, mode, top_k, embedder).await;
+    spawn_blocking(move || drop(dir)).await?;
+    result
+}
+
+async fn run_case_in_db(
+    db_path: &Path,
+    case: BenchmarkCase,
+    mode: BenchMode,
+    top_k: usize,
+    embedder: Option<&Arc<dyn Embedder>>,
+) -> Result<ResultRow> {
+    let db = AimemDb::open(db_path)
         .await
         .with_context(|| format!("opening benchmark db {}", db_path.display()))?;
 
     let ingest_started = Instant::now();
-    for session in &case.haystack_sessions {
-        let content = render_session(session);
+    for session in case.haystack_sessions {
+        let content = render_session(&session);
         if content.trim().is_empty() {
             continue;
         }
@@ -319,17 +347,19 @@ async fn run_case(
             format!("{}:{}", case.question_id, session.session_id),
             "bench",
             case.language.as_str(),
-            content.clone(),
+            content,
             "aimem-bench",
         )
-        .with_source_file(session.session_id.clone())
-        .with_filed_at(session.date.clone());
+        .with_source_file(session.session_id)
+        .with_filed_at(session.date);
 
-        if let Some(embedder) = embedder.as_ref() {
-            let embedding = embedder
-                .embed_one(&content)
-                .await
-                .with_context(|| format!("embedding session {}", session.session_id))?;
+        if let Some(embedder) = embedder {
+            let embedding = embedder.embed_one(&drawer.content).await.with_context(|| {
+                format!(
+                    "embedding session {}",
+                    drawer.source_file.as_deref().unwrap_or_default()
+                )
+            })?;
             db.insert_drawer_with_profile(
                 &drawer,
                 Some(&embedding),
@@ -348,7 +378,7 @@ async fn run_case(
 
     let searcher = match (mode, embedder) {
         (BenchMode::KeywordOnly, _) => Searcher::keyword_only(db),
-        (BenchMode::Hybrid, Some(embedder)) => Searcher::new(db, embedder),
+        (BenchMode::Hybrid, Some(embedder)) => Searcher::new(db, Arc::clone(embedder)),
         (BenchMode::Hybrid, None) => bail!("hybrid mode requires an embedder"),
     };
 
@@ -387,7 +417,7 @@ async fn run_case(
     };
     let query_ms = query_started.elapsed().as_millis();
 
-    let expected_ids = expected_ids(case);
+    let expected_ids = expected_ids(case.expected_session_ids, case.expected_source_ids);
     let recall_at_1 = hit_at(&ranked, &expected_ids, 1);
     let recall_at_5 = hit_at(&ranked, &expected_ids, 5);
     let recall_at_10 = hit_at(&ranked, &expected_ids, 10);
@@ -395,24 +425,22 @@ async fn run_case(
     let ndcg_at_10 = ndcg_at(&ranked, &expected_ids, 10);
 
     Ok(ResultRow {
-        question_id: case.question_id.clone(),
-        language: case.language.clone(),
-        query_language: case.query_language.clone(),
-        corpus_language: case.corpus_language.clone(),
-        question_type: case.question_type.clone(),
-        modality: case.modality.clone(),
+        question_id: case.question_id,
+        language: case.language,
+        query_language: case.query_language,
+        corpus_language: case.corpus_language,
+        question_type: case.question_type,
+        modality: case.modality,
         mode: mode.as_str().to_string(),
-        embed_provider: searcher
-            .embedder()
-            .map(|embedder| embedder.provider_name().to_string())
-            .unwrap_or_else(|| "none".to_string()),
-        embed_model: searcher
-            .embedder()
-            .map(|embedder| embedder.model_name().to_string())
-            .unwrap_or_else(|| "none".to_string()),
+        embed_provider: embedder
+            .map_or("none", |embedder| embedder.provider_name())
+            .to_string(),
+        embed_model: embedder
+            .map_or("none", |embedder| embedder.model_name())
+            .to_string(),
         top_k,
-        question: case.question.clone(),
-        answer: case.answer.clone(),
+        question: case.question,
+        answer: case.answer,
         expected_ids: expected_ids.into_iter().collect(),
         ranked,
         recall_at_1,
@@ -425,20 +453,29 @@ async fn run_case(
     })
 }
 
-fn load_cases(path: &Path, limit: Option<usize>) -> Result<Vec<BenchmarkCase>> {
-    let reader = BufReader::new(
-        File::open(path).with_context(|| format!("opening dataset {}", path.display()))?,
-    );
+async fn load_cases(path: &Path, limit: Option<usize>) -> Result<Vec<BenchmarkCase>> {
+    let mut lines = BufReader::new(
+        File::open(path)
+            .await
+            .with_context(|| format!("opening dataset {}", path.display()))?,
+    )
+    .lines();
     let mut cases = Vec::new();
-    for (line_index, line) in reader.lines().enumerate() {
-        let line = line.with_context(|| format!("reading line {}", line_index + 1))?;
+    for line_number in 1.. {
+        let Some(line) = lines
+            .next_line()
+            .await
+            .with_context(|| format!("reading line {line_number}"))?
+        else {
+            break;
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
         cases.push(
             serde_json::from_str(trimmed)
-                .with_context(|| format!("parsing JSONL line {}", line_index + 1))?,
+                .with_context(|| format!("parsing JSONL line {line_number}"))?,
         );
         if limit.is_some_and(|limit| cases.len() >= limit) {
             break;
@@ -473,18 +510,17 @@ fn render_session(session: &BenchSession) -> String {
     rendered.join("\n")
 }
 
-fn expected_ids(case: &BenchmarkCase) -> BTreeSet<String> {
-    let mut ids = case
-        .expected_session_ids
+fn expected_ids(session_ids: Vec<String>, source_ids: Vec<String>) -> BTreeSet<String> {
+    let mut ids = session_ids
         .iter()
-        .chain(case.expected_source_ids.iter())
+        .chain(&source_ids)
         .filter_map(|id| {
             let trimmed = id.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_string())
         })
         .collect::<BTreeSet<_>>();
     if ids.is_empty() {
-        ids.extend(case.expected_session_ids.iter().cloned());
+        ids.extend(session_ids);
     }
     ids
 }
@@ -535,6 +571,14 @@ fn excerpt(content: &str) -> String {
     out
 }
 
+fn accumulate_group(groups: &mut BTreeMap<String, MetricAccumulator>, key: &str, row: &ResultRow) {
+    let acc = match groups.get_mut(key) {
+        Some(acc) => acc,
+        None => groups.entry(key.to_owned()).or_default(),
+    };
+    accumulate(acc, row);
+}
+
 fn accumulate(acc: &mut MetricAccumulator, row: &ResultRow) {
     acc.count += 1;
     acc.recall_at_1 += if row.recall_at_1 { 1.0 } else { 0.0 };
@@ -578,4 +622,51 @@ fn default_summary_path(out: &Path) -> PathBuf {
     let mut raw = out.as_os_str().to_os_string();
     raw.push(".summary.json");
     PathBuf::from(raw)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[tokio::test]
+    async fn tri_memory_writes_reports_for_limited_jsonl() -> Result<()> {
+        let dir = tempdir()?;
+        let dataset = dir.path().join("dataset.jsonl");
+        let out = dir.path().join("results/rows.jsonl");
+        let summary_path = dir.path().join("reports/summary.json");
+        let case = r#"{"question_id":"q1","language":"en","query_language":"en","corpus_language":"en","question_type":"fact","modality":"text","question":"strawberry","answer":"strawberry","expected_session_ids":[" s1 "],"haystack_sessions":[{"session_id":"s1","date":"2026-01-01","turns":[{"role":"user","content":"strawberry"}]}]}"#;
+        fs::write(&dataset, format!("# header\n\n{case}\ninvalid JSON\n")).await?;
+
+        run_tri_memory(
+            &dataset,
+            BenchMode::KeywordOnly,
+            10,
+            Some(1),
+            &out,
+            Some(&summary_path),
+        )
+        .await?;
+
+        let result = fs::read_to_string(&out).await?;
+        assert_eq!(result.lines().count(), 1);
+        assert!(result.ends_with('\n'));
+        let row: Value = serde_json::from_str(&result)?;
+        assert_eq!(row["question_id"], "q1");
+        assert_eq!(row["expected_ids"], serde_json::json!(["s1"]));
+        assert_eq!(row["ranked"][0]["source_id"], "s1");
+        assert_eq!(row["recall_at_1"], true);
+
+        let summary: Value = serde_json::from_slice(&fs::read(summary_path).await?)?;
+        assert_eq!(summary["questions"], 1);
+        assert_eq!(summary["by_language"]["en"]["count"], 1);
+        assert_eq!(summary["by_modality"]["text"]["count"], 1);
+        assert_eq!(summary["by_question_type"]["fact"]["count"], 1);
+
+        assert_eq!(
+            load_cases(&dataset, None).await.unwrap_err().to_string(),
+            "parsing JSONL line 4"
+        );
+        Ok(())
+    }
 }

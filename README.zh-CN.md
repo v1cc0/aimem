@@ -12,7 +12,7 @@ AiMem 为 AI 助手提供可搜索的本地记忆。它用 Turso 数据库存储
 通过 Cargo 构建需要 Rust 1.95 或更新版本。一条命令即可从 crates.io 安装命令行工具和 MCP 服务。
 
 ```bash
-cargo install aimem-cli --version 0.5.2 --locked
+cargo install aimem-cli --version 0.5.5 --locked
 ```
 
 ## 快速开始
@@ -40,7 +40,7 @@ aimem wake-up
 
 ## MCP
 
-**MCP 迁移提示：`aimem --mcp` 现在默认使用 plain 模式。要保留原有的关键词与本地向量混合搜索，请运行 `aimem --mcp --rag`。** 这些模式设置适用于从当前源码构建的版本，不适用于已发布的 0.5.2。
+**MCP 迁移提示：`aimem --mcp` 现在默认使用 plain 模式。要保留原有的关键词与本地向量混合搜索，请运行 `aimem --mcp --rag`。**
 
 要显式指定 plain 模式，运行 `aimem --mcp --plain`。如果客户端使用 `mcpServers` 配置，以下条目会通过标准输入输出启动 MCP 服务，使用默认的 plain 模式。
 
@@ -84,16 +84,16 @@ plain 模式使用关键词搜索，只检查文本完全相同的重复项。�
 | `GEMINI_API_KEY` | 为命令行导入和搜索启用远程向量模型。 |
 | `HF_HOME`、`HF_HUB_CACHE` | 设置 Hugging Face 模型缓存的位置。 |
 
-## 升级到 0.5.2
+## 升级到 0.5.5
 
 - `aimem-cli` 已包含 MCP 服务。原来使用独立命令的客户端请按上面的配置更新。
-- AiMem 使用 Turso `0.9.0-pre.9`，其中包含全文索引的编译修复。如果你的 Rust 应用也直接依赖 Turso，请统一依赖版本。
-- 从使用 MiniLM 的版本升级时，请先停止写入并备份数据库及其 WAL 附属文件，再将原始文本导入一个独立数据库，以生成 EmbeddingGemma 2 向量。每个数据库使用一组固定的向量服务、模型和维度。[发布说明](https://github.com/v1cc0/aimem/releases/tag/v0.5.2) · [0.5.0 迁移说明](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md)
+- AiMem 使用 Turso `0.9.0-pre.10`，其中包含全文索引的编译修复。如果你的 Rust 应用也直接依赖 Turso，请统一依赖版本。
+- 从使用 MiniLM 的版本升级时，请先停止写入并备份数据库及其 WAL 附属文件，再将原始文本导入一个独立数据库，以生成 EmbeddingGemma 2 向量。每个数据库使用一组固定的向量服务、模型和维度。[发布说明](https://github.com/v1cc0/aimem/releases/tag/v0.5.5) · [0.5.0 迁移说明](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md)
 
 ## Rust 库
 
 ```bash
-cargo add aimem-core@0.5.2 anyhow
+cargo add aimem-core@0.5.5 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 

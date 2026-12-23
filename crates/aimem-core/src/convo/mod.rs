@@ -16,6 +16,7 @@ use thiserror::Error;
 use walkdir::WalkDir;
 
 use crate::{
+    blocking_io,
     db::{AimemDb, DbError},
     embedder::{EmbedError, Embedder},
     miner::{MIN_CHUNK, chunk_text, embed_chunks},
@@ -78,6 +79,7 @@ impl ConvoMiner {
     }
 
     /// Mine a directory of conversation exports into AiMem.
+    // ohmyrust:allow RAW_BOOL_PARAM reason="Changing dry_run to an enum would break existing ConvoMiner::mine callers."
     pub async fn mine(
         &self,
         convo_dir: impl AsRef<Path>,
@@ -87,8 +89,8 @@ impl ConvoMiner {
         limit: usize,
         dry_run: bool,
     ) -> Result<ConvoMineStats, ConvoMinerError> {
-        let convo_dir = convo_dir.as_ref();
-        let files = scan_convo_files(convo_dir);
+        let convo_dir = convo_dir.as_ref().to_path_buf();
+        let files = blocking_io::run_blocking(move || scan_convo_files(&convo_dir)).await?;
         let files: Vec<_> = if limit > 0 {
             files.into_iter().take(limit).collect()
         } else {
@@ -106,7 +108,7 @@ impl ConvoMiner {
                 continue;
             }
 
-            let content = match std::fs::read_to_string(filepath) {
+            let content = match blocking_io::read_to_string(filepath).await {
                 Ok(c) => c,
                 Err(_) => continue,
             };
@@ -136,22 +138,16 @@ impl ConvoMiner {
 
             let embeddings = embed_chunks(self.embedder.as_deref(), &chunks, &source).await;
             let now = chrono::Utc::now().to_rfc3339();
-            for (i, chunk) in chunks.iter().enumerate() {
+            for (i, chunk) in chunks.into_iter().enumerate() {
                 let id = {
                     let input = format!("{wing}{room}{source}{i}");
                     let digest = md5::compute(input.as_bytes());
                     format!("drawer_{wing}_{room}_{digest:x}")
                 };
-                let drawer = Drawer::new(
-                    id,
-                    wing.to_string(),
-                    room.to_string(),
-                    chunk.clone(),
-                    agent.to_string(),
-                )
-                .with_source_file(source.clone())
-                .with_chunk_index(i as i64)
-                .with_filed_at(now.clone());
+                let drawer = Drawer::new(id, wing, room, chunk, agent)
+                    .with_source_file(source.clone())
+                    .with_chunk_index(i as i64)
+                    .with_filed_at(now.clone());
                 let inserted = if let (Some(vectors), Some(embedder)) =
                     (embeddings.as_ref(), self.embedder.as_ref())
                 {
@@ -249,4 +245,35 @@ fn scan_convo_files(dir: &Path) -> Vec<PathBuf> {
         })
         .map(|e| e.into_path())
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn mine_skips_unreadable_transcripts_and_honors_dry_run() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = AimemDb::memory().await?;
+        let miner = ConvoMiner::new(db.clone(), None);
+        let content = "A valid conversation transcript with enough text for a drawer.";
+        tokio::fs::write(dir.path().join("valid.txt"), content).await?;
+        tokio::fs::write(dir.path().join("invalid.txt"), [0xff]).await?;
+
+        let preview = miner
+            .mine(dir.path(), "chat", "archive", "test", 0, true)
+            .await?;
+        assert_eq!(preview.files_scanned, 2);
+        assert_eq!(preview.drawers_added, 1);
+        assert_eq!(db.drawer_count().await?, 0);
+
+        let filed = miner
+            .mine(dir.path(), "chat", "archive", "test", 0, false)
+            .await?;
+        assert_eq!(filed.drawers_added, 1);
+        let drawers = db.fetch_drawers(Some("chat"), Some("archive"), 10).await?;
+        assert_eq!(drawers.len(), 1);
+        assert_eq!(drawers[0].content, content);
+        Ok(())
+    }
 }

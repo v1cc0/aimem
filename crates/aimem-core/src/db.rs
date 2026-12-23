@@ -49,8 +49,11 @@ use std::time::Instant;
 use thiserror::Error;
 use turso::{Builder, Connection, Database};
 
+use crate::blocking_io;
 use crate::embedder::{GEMINI_EMBED_MODEL, GEMINI_EMBED_PROVIDER};
-use crate::types::{Drawer, Entity, Triple};
+use crate::types::{Entity, Triple};
+
+mod drawers;
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -168,7 +171,7 @@ impl AimemDb {
     pub async fn open(path: impl AsRef<Path>) -> DbResult<Self> {
         let path = path.as_ref();
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            blocking_io::create_dir_all(parent).await?;
         }
 
         let path_str = path.to_string_lossy();
@@ -298,20 +301,21 @@ impl AimemDb {
         Fut: Future<Output = DbResult<T>>,
     {
         let started_at = Instant::now();
-        for attempt in 0..DB_WRITE_RETRY_LIMIT {
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
             let conn = self.conn()?;
             conn.pragma_update("busy_timeout", DB_BUSY_TIMEOUT_MS)
                 .await?;
             match conn.execute("BEGIN IMMEDIATE", ()).await {
                 Ok(_) => {}
                 Err(err) if is_retryable_turso_write_error(&err) => {
-                    let attempt_num = attempt + 1;
                     let elapsed_ms = started_at.elapsed().as_millis() as u64;
-                    if attempt_num == DB_WRITE_RETRY_LIMIT {
+                    if attempt == DB_WRITE_RETRY_LIMIT {
                         tracing::warn!(
                             target: "aimem::db",
                             op = label,
-                            attempt = attempt_num,
+                            attempt,
                             max_attempts = DB_WRITE_RETRY_LIMIT,
                             elapsed_ms,
                             kind = turso_write_error_kind(&err),
@@ -323,7 +327,7 @@ impl AimemDb {
                     tracing::warn!(
                         target: "aimem::db",
                         op = label,
-                        attempt = attempt_num,
+                        attempt,
                         max_attempts = DB_WRITE_RETRY_LIMIT,
                         elapsed_ms,
                         kind = turso_write_error_kind(&err),
@@ -340,11 +344,11 @@ impl AimemDb {
                 Ok(value) => match conn.execute("COMMIT", ()).await {
                     Ok(_) => {
                         conn.cacheflush()?;
-                        if attempt > 0 {
+                        if attempt > 1 {
                             tracing::info!(
                                 target: "aimem::db",
                                 op = label,
-                                attempts = attempt + 1,
+                                attempts = attempt,
                                 elapsed_ms = started_at.elapsed().as_millis() as u64,
                                 "AimemDb write transaction succeeded after retries"
                             );
@@ -353,13 +357,12 @@ impl AimemDb {
                     }
                     Err(err) if is_retryable_turso_write_error(&err) => {
                         let _ = conn.execute("ROLLBACK", ()).await;
-                        let attempt_num = attempt + 1;
                         let elapsed_ms = started_at.elapsed().as_millis() as u64;
-                        if attempt_num == DB_WRITE_RETRY_LIMIT {
+                        if attempt == DB_WRITE_RETRY_LIMIT {
                             tracing::warn!(
                                 target: "aimem::db",
                                 op = label,
-                                attempt = attempt_num,
+                                attempt,
                                 max_attempts = DB_WRITE_RETRY_LIMIT,
                                 elapsed_ms,
                                 kind = turso_write_error_kind(&err),
@@ -370,7 +373,7 @@ impl AimemDb {
                             tracing::warn!(
                                 target: "aimem::db",
                                 op = label,
-                                attempt = attempt_num,
+                                attempt,
                                 max_attempts = DB_WRITE_RETRY_LIMIT,
                                 elapsed_ms,
                                 kind = turso_write_error_kind(&err),
@@ -379,7 +382,7 @@ impl AimemDb {
                             );
                         }
                         tokio::task::yield_now().await;
-                        if attempt_num == DB_WRITE_RETRY_LIMIT {
+                        if attempt == DB_WRITE_RETRY_LIMIT {
                             return Err(DbError::Turso(err));
                         }
                     }
@@ -394,8 +397,6 @@ impl AimemDb {
                 }
             }
         }
-
-        unreachable!("AimemDb with_write_retry should return inside retry loop");
     }
 
     /// Return the configured embedding dimension, inferring it from existing
@@ -559,283 +560,6 @@ impl AimemDb {
     }
 
     // ──────────────────────────────────────────────────────────────────────
-    // Drawer operations
-    // ──────────────────────────────────────────────────────────────────────
-
-    /// Insert a drawer.  Returns `false` if the ID already exists (no-op).
-    pub async fn insert_drawer(
-        &self,
-        drawer: &Drawer,
-        embedding: Option<&[f32]>,
-    ) -> DbResult<bool> {
-        if let Some(v) = embedding {
-            if let Some((provider, model)) = Self::infer_profile_from_dimension(v.len()) {
-                self.ensure_embedding_profile_for_write(v.len(), provider, model)
-                    .await?;
-            } else {
-                self.ensure_embedding_dimension_for_write(v.len()).await?;
-            }
-        }
-
-        self.insert_drawer_inner(drawer, embedding).await
-    }
-
-    /// Insert a drawer and validate the embedding profile against store metadata.
-    pub async fn insert_drawer_with_profile(
-        &self,
-        drawer: &Drawer,
-        embedding: Option<&[f32]>,
-        provider: &str,
-        model: &str,
-    ) -> DbResult<bool> {
-        if let Some(v) = embedding {
-            self.ensure_embedding_profile_for_write(v.len(), provider, model)
-                .await?;
-        }
-
-        self.insert_drawer_inner(drawer, embedding).await
-    }
-
-    async fn insert_drawer_inner(
-        &self,
-        drawer: &Drawer,
-        embedding: Option<&[f32]>,
-    ) -> DbResult<bool> {
-        // Serialize embedding as JSON array for vector32()
-        let emb_json: Option<String> = embedding.map(|v| {
-            let nums: Vec<String> = v.iter().map(|f| f.to_string()).collect();
-            format!("[{}]", nums.join(","))
-        });
-        let parts_json = serde_json::to_string(&drawer.parts)?;
-
-        // Use vector32(?) to store embedding in Turso's native format
-        let sql = if emb_json.is_some() {
-            "INSERT OR IGNORE INTO drawers \
-             (id, wing, room, content, parts, embedding, source_file, chunk_index, added_by, filed_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, vector32(?6), ?7, ?8, ?9, ?10)"
-        } else {
-            "INSERT OR IGNORE INTO drawers \
-             (id, wing, room, content, parts, embedding, source_file, chunk_index, added_by, filed_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, NULL, ?6, ?7, ?8, ?9)"
-        };
-
-        self.with_write_retry("insert_drawer", move |conn| {
-            let emb_json = emb_json.clone();
-            let parts_json = parts_json.clone();
-            async move {
-                let rows_affected = if let Some(ref emb) = emb_json {
-                    conn.execute(
-                        sql,
-                        turso::params![
-                            drawer.id.as_str(),
-                            drawer.wing.as_str(),
-                            drawer.room.as_str(),
-                            drawer.content.as_str(),
-                            parts_json.as_str(),
-                            emb.as_str(),
-                            drawer.source_file.as_deref(),
-                            drawer.chunk_index,
-                            drawer.added_by.as_str(),
-                            drawer.filed_at.as_str(),
-                        ],
-                    )
-                    .await?
-                } else {
-                    conn.execute(
-                        sql,
-                        turso::params![
-                            drawer.id.as_str(),
-                            drawer.wing.as_str(),
-                            drawer.room.as_str(),
-                            drawer.content.as_str(),
-                            parts_json.as_str(),
-                            drawer.source_file.as_deref(),
-                            drawer.chunk_index,
-                            drawer.added_by.as_str(),
-                            drawer.filed_at.as_str(),
-                        ],
-                    )
-                    .await?
-                };
-
-                if rows_affected > 0 {
-                    conn.execute(
-                        "INSERT OR REPLACE INTO drawers_fts (drawer_id, search_text) VALUES (?1, ?2)",
-                        turso::params![drawer.id.as_str(), drawer.content.as_str()],
-                    )
-                    .await?;
-                }
-
-                Ok(rows_affected > 0)
-            }
-        })
-        .await
-    }
-
-    /// Check whether a drawer ID already exists.
-    pub async fn drawer_exists(&self, id: &str) -> DbResult<bool> {
-        let conn = self.read_conn()?;
-        let mut rows = conn
-            .query("SELECT 1 FROM drawers WHERE id = ?1 LIMIT 1", [id])
-            .await?;
-        Ok(rows.next().await?.is_some())
-    }
-
-    /// Check if a source file has already been mined.
-    pub async fn source_already_mined(&self, source_file: &str) -> DbResult<bool> {
-        let conn = self.read_conn()?;
-        let mut rows = conn
-            .query(
-                "SELECT 1 FROM drawers WHERE source_file = ?1 LIMIT 1",
-                [source_file],
-            )
-            .await?;
-        Ok(rows.next().await?.is_some())
-    }
-
-    /// Delete a drawer by ID.
-    pub async fn delete_drawer(&self, id: &str) -> DbResult<bool> {
-        self.with_write_retry("delete_drawer", move |conn| async move {
-            conn.execute("DELETE FROM drawers_fts WHERE drawer_id = ?1", [id])
-                .await?;
-            let n = conn
-                .execute("DELETE FROM drawers WHERE id = ?1", [id])
-                .await?;
-            Ok(n > 0)
-        })
-        .await
-    }
-
-    /// Find drawers whose content exactly matches the provided text.
-    pub async fn find_drawers_by_exact_content(
-        &self,
-        content: &str,
-        limit: usize,
-    ) -> DbResult<Vec<Drawer>> {
-        let conn = self.read_conn()?;
-        let mut rows = conn
-            .query(
-                "SELECT id, wing, room, content, parts, source_file, chunk_index, added_by, filed_at \
-                 FROM drawers WHERE content = ?1 ORDER BY filed_at DESC LIMIT ?2",
-                turso::params![content, limit as i64],
-            )
-            .await?;
-
-        let mut drawers = Vec::new();
-        while let Some(row) = rows.next().await? {
-            drawers.push(row_to_drawer(&row)?);
-        }
-        Ok(drawers)
-    }
-
-    /// Total drawer count.
-    pub async fn drawer_count(&self) -> DbResult<i64> {
-        let conn = self.read_conn()?;
-        let mut rows = conn.query("SELECT COUNT(*) FROM drawers", ()).await?;
-        let row = rows
-            .next()
-            .await?
-            .ok_or_else(|| DbError::Conversion("COUNT returned no row".to_string()))?;
-        Ok(row.get_value(0)?.as_integer().copied().unwrap_or(0))
-    }
-
-    /// Return wing → count and room → count aggregates.
-    pub async fn taxonomy(&self) -> DbResult<(Vec<(String, i64)>, Vec<(String, i64)>)> {
-        let conn = self.read_conn()?;
-
-        let mut wing_rows = conn
-            .query(
-                "SELECT wing, COUNT(*) as cnt FROM drawers GROUP BY wing ORDER BY cnt DESC",
-                (),
-            )
-            .await?;
-        let mut wings: Vec<(String, i64)> = Vec::new();
-        while let Some(row) = wing_rows.next().await? {
-            let wing = match row.get_value(0)? {
-                turso::Value::Text(s) => s,
-                turso::Value::Null => String::new(),
-                v => format!("{v:?}"),
-            };
-            let cnt = row.get_value(1)?.as_integer().copied().unwrap_or(0);
-            wings.push((wing, cnt));
-        }
-
-        let mut room_rows = conn
-            .query(
-                "SELECT room, COUNT(*) as cnt FROM drawers GROUP BY room ORDER BY cnt DESC",
-                (),
-            )
-            .await?;
-        let mut rooms: Vec<(String, i64)> = Vec::new();
-        while let Some(row) = room_rows.next().await? {
-            let room = match row.get_value(0)? {
-                turso::Value::Text(s) => s,
-                turso::Value::Null => String::new(),
-                v => format!("{v:?}"),
-            };
-            let cnt = row.get_value(1)?.as_integer().copied().unwrap_or(0);
-            rooms.push((room, cnt));
-        }
-
-        Ok((wings, rooms))
-    }
-
-    /// Fetch all drawers in a wing (optionally filtered by room), ordered by filing time desc.
-    pub async fn fetch_drawers(
-        &self,
-        wing: Option<&str>,
-        room: Option<&str>,
-        limit: usize,
-    ) -> DbResult<Vec<Drawer>> {
-        let conn = self.read_conn()?;
-        let limit = limit as i64;
-
-        let (sql, params_vec): (String, Vec<String>) = match (wing, room) {
-            (Some(w), Some(r)) => (
-                "SELECT id, wing, room, content, parts, source_file, chunk_index, added_by, filed_at \
-                 FROM drawers WHERE wing = ?1 AND room = ?2 \
-                 ORDER BY filed_at DESC LIMIT ?3"
-                    .to_string(),
-                vec![w.to_string(), r.to_string(), limit.to_string()],
-            ),
-            (Some(w), None) => (
-                "SELECT id, wing, room, content, parts, source_file, chunk_index, added_by, filed_at \
-                 FROM drawers WHERE wing = ?1 \
-                 ORDER BY filed_at DESC LIMIT ?2"
-                    .to_string(),
-                vec![w.to_string(), limit.to_string()],
-            ),
-            (None, Some(r)) => (
-                "SELECT id, wing, room, content, parts, source_file, chunk_index, added_by, filed_at \
-                 FROM drawers WHERE room = ?1 \
-                 ORDER BY filed_at DESC LIMIT ?2"
-                    .to_string(),
-                vec![r.to_string(), limit.to_string()],
-            ),
-            (None, None) => (
-                "SELECT id, wing, room, content, parts, source_file, chunk_index, added_by, filed_at \
-                 FROM drawers ORDER BY filed_at DESC LIMIT ?1"
-                    .to_string(),
-                vec![limit.to_string()],
-            ),
-        };
-
-        let params: Vec<&str> = params_vec.iter().map(|s| s.as_str()).collect();
-        let mut rows = match params.len() {
-            1 => conn.query(&sql, [params[0]]).await?,
-            2 => conn.query(&sql, [params[0], params[1]]).await?,
-            3 => conn.query(&sql, [params[0], params[1], params[2]]).await?,
-            _ => unreachable!(),
-        };
-
-        let mut drawers = Vec::new();
-        while let Some(row) = rows.next().await? {
-            drawers.push(row_to_drawer(&row)?);
-        }
-        Ok(drawers)
-    }
-
-    // ──────────────────────────────────────────────────────────────────────
     // Entity / Triple operations (delegated to knowledge module)
     // ──────────────────────────────────────────────────────────────────────
 
@@ -928,31 +652,6 @@ impl AimemDb {
 // Row helpers
 // ──────────────────────────────────────────────────────────────────────────
 
-fn row_to_drawer(row: &turso::Row) -> DbResult<Drawer> {
-    Ok(Drawer {
-        id: val_to_string(row, 0)?,
-        wing: val_to_string(row, 1)?,
-        room: val_to_string(row, 2)?,
-        content: val_to_string(row, 3)?,
-        parts: parse_parts(&val_to_string(row, 4)?)?,
-        source_file: {
-            let s = val_to_string(row, 5)?;
-            if s.is_empty() { None } else { Some(s) }
-        },
-        chunk_index: row.get_value(6)?.as_integer().copied().unwrap_or(0),
-        added_by: val_to_string(row, 7)?,
-        filed_at: val_to_string(row, 8)?,
-    })
-}
-
-fn parse_parts(raw: &str) -> Result<Vec<crate::types::ContentPart>, serde_json::Error> {
-    if raw.is_empty() || raw == "[]" {
-        Ok(Vec::new())
-    } else {
-        serde_json::from_str(raw)
-    }
-}
-
 fn val_to_string(row: &turso::Row, idx: usize) -> DbResult<String> {
     match row.get_value(idx)? {
         turso::Value::Text(s) => Ok(s),
@@ -1023,10 +722,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fetch_drawers_applies_all_filter_combinations_and_limit() -> DbResult<()> {
+        let db = AimemDb::memory().await?;
+        for (id, wing, room, filed_at) in [
+            ("first", "one", "shared", "2024-01-01T00:00:00Z"),
+            ("middle", "one", "other", "2024-01-02T00:00:00Z"),
+            ("last", "two", "shared", "2024-01-03T00:00:00Z"),
+        ] {
+            let drawer =
+                crate::types::Drawer::new(id, wing, room, "text", "tester").with_filed_at(filed_at);
+            db.insert_drawer(&drawer, None).await?;
+        }
+
+        let cases: [(Option<&str>, Option<&str>, &[&str]); 4] = [
+            (Some("one"), Some("shared"), &["first"]),
+            (Some("one"), None, &["middle", "first"]),
+            (None, Some("shared"), &["last", "first"]),
+            (None, None, &["last", "middle"]),
+        ];
+        for (wing, room, expected) in cases {
+            let drawers = db.fetch_drawers(wing, room, 2).await?;
+            let ids: Vec<_> = drawers.iter().map(|drawer| drawer.id.as_str()).collect();
+            assert_eq!(ids, expected, "wing={wing:?}, room={room:?}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     #[cfg(all(unix, target_pointer_width = "64"))]
     async fn file_database_uses_turso_multiprocess_wal_sidecar() {
         let temp_dir = tempfile::tempdir().expect("temp dir should create");
-        let db_path = temp_dir.path().join("aimem.db");
+        let db_path = temp_dir.path().join("nested/aimem.db");
 
         let db = AimemDb::open(&db_path)
             .await

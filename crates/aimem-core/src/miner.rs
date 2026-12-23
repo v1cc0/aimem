@@ -12,6 +12,7 @@ use thiserror::Error;
 use walkdir::WalkDir;
 
 use crate::{
+    blocking_io,
     db::{AimemDb, DbError},
     embedder::{EmbedError, Embedder},
     types::{ContentPart, Drawer},
@@ -135,6 +136,7 @@ impl ProjectConfig {
         } else {
             return Err(MinerError::ConfigNotFound(dir.display().to_string()));
         };
+        // ohmyrust:allow BLOCKING_IN_ASYNC_FILE reason="ProjectConfig::load is synchronous; async mining offloads it when running under Tokio."
         let raw = std::fs::read_to_string(&path)?;
         Ok(serde_yaml::from_str(&raw)?)
     }
@@ -186,6 +188,7 @@ impl Miner {
     /// * `agent`         — who is filing these drawers
     /// * `limit`         — max files to process (0 = all)
     /// * `dry_run`       — scan and report without writing
+    // ohmyrust:allow RAW_BOOL_PARAM reason="Changing dry_run to an enum would break existing Miner::mine callers."
     pub async fn mine(
         &self,
         project_dir: impl AsRef<Path>,
@@ -194,11 +197,15 @@ impl Miner {
         limit: usize,
         dry_run: bool,
     ) -> Result<MineStats, MinerError> {
-        let project_dir = project_dir.as_ref().canonicalize()?;
-        let cfg = ProjectConfig::load(&project_dir)?;
-        let wing = wing_override.unwrap_or(&cfg.wing).to_string();
-
-        let files = scan_files(&project_dir);
+        let project_dir = project_dir.as_ref().to_path_buf();
+        let (project_dir, cfg, files) = blocking_io::run_blocking(move || {
+            let project_dir = project_dir.canonicalize()?;
+            let cfg = ProjectConfig::load(&project_dir)?;
+            let files = scan_files(&project_dir);
+            Ok::<_, MinerError>((project_dir, cfg, files))
+        })
+        .await??;
+        let wing = wing_override.unwrap_or(&cfg.wing);
         let files: Vec<_> = if limit > 0 {
             files.into_iter().take(limit).collect()
         } else {
@@ -217,17 +224,17 @@ impl Miner {
                 continue;
             }
 
-            let content = match std::fs::read_to_string(filepath) {
+            let content = match blocking_io::read_to_string(filepath).await {
                 Ok(c) => c,
                 Err(_) => continue,
             };
-            let content = content.trim().to_string();
+            let content = content.trim();
             if content.len() < MIN_CHUNK {
                 continue;
             }
 
-            let room = detect_room(filepath, &content, &cfg.rooms, &project_dir);
-            let chunks = chunk_text(&content);
+            let room = detect_room(filepath, content, &cfg.rooms, &project_dir);
+            let chunks = chunk_text(content);
 
             if dry_run {
                 tracing::info!(
@@ -237,25 +244,19 @@ impl Miner {
                     chunks.len()
                 );
                 stats.drawers_added += chunks.len();
-                *stats.rooms.entry(room.clone()).or_default() += 1;
+                *stats.rooms.entry(room).or_default() += 1;
                 continue;
             }
 
             let embeddings = embed_chunks(self.embedder.as_deref(), &chunks, &source).await;
             let now = chrono::Utc::now().to_rfc3339();
             let mut file_drawers = 0usize;
-            for (i, chunk) in chunks.iter().enumerate() {
-                let id = drawer_id(&wing, &room, &source, i);
-                let drawer = Drawer::new(
-                    id,
-                    wing.clone(),
-                    room.clone(),
-                    chunk.clone(),
-                    agent.to_string(),
-                )
-                .with_source_file(source.clone())
-                .with_chunk_index(i as i64)
-                .with_filed_at(now.clone());
+            for (i, chunk) in chunks.into_iter().enumerate() {
+                let id = drawer_id(wing, &room, &source, i);
+                let drawer = Drawer::new(id, wing, room.clone(), chunk, agent)
+                    .with_source_file(source.clone())
+                    .with_chunk_index(i as i64)
+                    .with_filed_at(now.clone());
                 let inserted = if let (Some(vectors), Some(embedder)) =
                     (embeddings.as_ref(), self.embedder.as_ref())
                 {
@@ -488,6 +489,37 @@ fn drawer_id(wing: &str, room: &str, source_file: &str, chunk_index: usize) -> S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn mine_preserves_config_errors_and_dry_run() -> anyhow::Result<()> {
+        let project = tempfile::tempdir()?;
+        let project_path = tokio::fs::canonicalize(project.path()).await?;
+        let db = AimemDb::memory().await?;
+        let miner = Miner::new(db.clone(), None);
+        assert!(matches!(
+            miner.mine(project.path(), None, "test", 1, true).await,
+            Err(MinerError::ConfigNotFound(path)) if path == project_path.display().to_string()
+        ));
+
+        tokio::fs::write(project.path().join("aimem.yaml"), "wing: project\n").await?;
+        let content = "Important project notes that are long enough to make a drawer.";
+        tokio::fs::write(project.path().join("notes.md"), content).await?;
+
+        let preview = miner.mine(project.path(), None, "test", 1, true).await?;
+        assert_eq!(preview.files_scanned, 1);
+        assert_eq!(preview.drawers_added, 1);
+        assert_eq!(preview.rooms.get("general"), Some(&1));
+        assert_eq!(db.drawer_count().await?, 0);
+
+        let filed = miner.mine(project.path(), None, "test", 1, false).await?;
+        assert_eq!(filed.drawers_added, 1);
+        let drawers = db
+            .fetch_drawers(Some("project"), Some("general"), 10)
+            .await?;
+        assert_eq!(drawers.len(), 1);
+        assert_eq!(drawers[0].content, content);
+        Ok(())
+    }
 
     #[test]
     fn test_chunk_text_basic() {

@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.5] - 2026-12-23
+
+### Changed
+
+- **MCP now defaults to plain mode.** `aimem --mcp` (or `aimem --mcp --plain`) searches by keyword and files text without loading an embedding model. To keep the previous hybrid keyword and vector search, use `aimem --mcp --rag`. Both modes use the same database and preserve existing vectors. Standalone CLI commands are unchanged.
+- Updated Turso to `0.9.0-pre.10` with full-text search enabled. Applications that also depend on Turso directly should use the same version.
+- Cleaned up Rust audit findings, including blocking filesystem calls on async paths and unnecessary copies.
+
+### Fixed
+
+- Project and conversation ingestion handles UTF-8 chunk boundaries and keeps all searchable text if an embedding batch has the wrong number of vectors.
+- Knowledge graph writes preserve existing entity metadata and distinct date bounds. Queries return self-relationships only once. Palace navigation includes the fallback room without treating a shared room as a cross-wing tunnel.
+- RAG-mode MCP can still file text if inference fails or the existing vector profile is incompatible, without hiding database errors.
+
 ## [0.5.2] - 2026-12-09
 
 ### Changed

@@ -12,7 +12,7 @@ AiMem gives AI agents local, searchable memory. It stores project notes, convers
 Building with Cargo requires Rust 1.95 or newer. Install the CLI and MCP server together from crates.io.
 
 ```bash
-cargo install aimem-cli --version 0.5.2 --locked
+cargo install aimem-cli --version 0.5.5 --locked
 ```
 
 ## Quick start
@@ -40,7 +40,7 @@ aimem wake-up
 
 ## MCP
 
-**MCP migration: `aimem --mcp` now defaults to plain mode. To keep the previous hybrid search (keywords + local vectors), run `aimem --mcp --rag`.** These mode settings apply to builds from this source, not the published 0.5.2 release.
+**MCP migration: `aimem --mcp` now defaults to plain mode. To keep the previous hybrid search (keywords + local vectors), run `aimem --mcp --rag`.**
 
 To select plain mode explicitly, run `aimem --mcp --plain`. For clients that use an `mcpServers` configuration, this entry starts the stdio server in the default plain mode.
 
@@ -84,16 +84,16 @@ The `codex_*` tools store and retrieve records you submit explicitly, such as re
 | `GEMINI_API_KEY` | Enables remote embedding for CLI import and search. |
 | `HF_HOME`, `HF_HUB_CACHE` | Set the Hugging Face model cache location. |
 
-## Upgrade to 0.5.2
+## Upgrade to 0.5.5
 
 - `aimem-cli` now includes the MCP server. Use the client configuration above to replace the standalone command.
-- AiMem uses Turso `0.9.0-pre.9` for the upstream full-text search build fix. If your Rust application also uses Turso directly, align the dependency versions.
-- If you are upgrading from a release that used MiniLM, stop active writers and back up the database with its WAL sidecars. Re-import the original text into a separate database to generate EmbeddingGemma 2 vectors. Each database uses one embedding provider, model, and dimension. [Release notes](https://github.com/v1cc0/aimem/releases/tag/v0.5.2) · [0.5.0 migration notes](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md)
+- AiMem uses Turso `0.9.0-pre.10` for the upstream full-text search build fix. If your Rust application also uses Turso directly, align the dependency versions.
+- If you are upgrading from a release that used MiniLM, stop active writers and back up the database with its WAL sidecars. Re-import the original text into a separate database to generate EmbeddingGemma 2 vectors. Each database uses one embedding provider, model, and dimension. [Release notes](https://github.com/v1cc0/aimem/releases/tag/v0.5.5) · [0.5.0 migration notes](https://github.com/v1cc0/aimem/blob/v0.5.0/CHANGELOG.md)
 
 ## Rust library
 
 ```bash
-cargo add aimem-core@0.5.2 anyhow
+cargo add aimem-core@0.5.5 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 

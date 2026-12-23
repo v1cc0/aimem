@@ -7,13 +7,14 @@
 //! L3  Deep Search     (unlimited)     Turso hybrid keyword + vector search
 //! ```
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use thiserror::Error;
 
 use crate::{
+    blocking_io,
     config::Config,
     db::{AimemDb, DbError},
     embedder::Embedder,
@@ -35,13 +36,12 @@ pub enum LayerError {
 
 /// Layer 0: identity text (~100 tokens, always loaded).
 pub async fn l0_render(identity_path: &Path) -> String {
-    if identity_path.exists() {
-        match tokio::fs::read_to_string(identity_path).await {
-            Ok(text) => return text.trim().to_string(),
-            Err(_) => {}
+    match blocking_io::read_to_string(identity_path).await {
+        Ok(text) => text.trim().to_string(),
+        Err(_) => {
+            "## L0 — IDENTITY\nNo identity configured. Create ~/.aimem/identity.txt".to_string()
         }
     }
-    "## L0 — IDENTITY\nNo identity configured. Create ~/.aimem/identity.txt".to_string()
 }
 
 // ── L1 — Essential Story ─────────────────────────────────────────────────────
@@ -51,28 +51,25 @@ const L1_MAX_CHARS: usize = 3200;
 
 /// Layer 1: top drawers from AiMem, grouped by room (~500-800 tokens).
 pub async fn l1_generate(db: &AimemDb, wing: Option<&str>) -> Result<String, LayerError> {
-    let drawers = db.fetch_drawers(wing, None, 200).await?;
+    let mut drawers = db.fetch_drawers(wing, None, 200).await?;
 
     if drawers.is_empty() {
         return Ok("## L1 — No memories yet.".to_string());
     }
 
-    // Group by room, take top L1_MAX_DRAWERS
-    let mut by_room: HashMap<String, Vec<Drawer>> = HashMap::new();
-    for d in drawers.into_iter().take(L1_MAX_DRAWERS) {
-        by_room.entry(d.room.clone()).or_default().push(d);
+    drawers.truncate(L1_MAX_DRAWERS);
+    let mut by_room: BTreeMap<&str, Vec<&Drawer>> = BTreeMap::new();
+    for drawer in &drawers {
+        by_room.entry(&drawer.room).or_default().push(drawer);
     }
 
     let mut lines = vec!["## L1 — ESSENTIAL STORY".to_string()];
     let mut total_len = 0usize;
 
-    let mut rooms: Vec<_> = by_room.iter().collect();
-    rooms.sort_by_key(|(r, _)| r.as_str());
-
-    for (room, entries) in rooms {
-        let room_line = format!("\n[{}]", room);
-        lines.push(room_line.clone());
+    for (room, entries) in by_room {
+        let room_line = format!("\n[{room}]");
         total_len += room_line.len();
+        lines.push(room_line);
 
         for d in entries {
             let snippet: String = d
@@ -333,7 +330,7 @@ impl MemoryStack {
         let mut seen_ids = HashSet::new();
 
         for (index, request) in requests.iter().enumerate() {
-            if !seen_ids.insert(request.id.clone()) {
+            if !seen_ids.insert(request.id.as_str()) {
                 continue;
             }
             if self.db.drawer_exists(&request.id).await? {
@@ -367,9 +364,11 @@ impl MemoryStack {
 
         let default_filed_at = chrono::Utc::now().to_rfc3339();
 
-        for (pending_offset, request_index) in pending_indexes.into_iter().enumerate() {
+        for (pending_offset, (request_index, parts)) in
+            pending_indexes.into_iter().zip(pending_parts).enumerate()
+        {
             let request = &requests[request_index];
-            let drawer = drawer_from_request(request, &default_filed_at);
+            let drawer = drawer_from_request(request, parts, &default_filed_at);
             let inserted = if let (Some(embedder), Some(embeddings)) =
                 (embedder.as_ref(), embeddings.as_ref())
             {
@@ -411,9 +410,13 @@ impl MemoryStack {
     pub async fn status(&self) -> Result<serde_json::Value, LayerError> {
         let count = self.db.drawer_count().await?;
         let (wings, rooms) = self.db.taxonomy().await?;
-        let l0_exists = self.identity_path.exists();
+        let identity_path = self.identity_path.clone();
+        let l0_exists = blocking_io::run_blocking(move || identity_path.exists())
+            .await
+            .unwrap_or(false);
         let l0_tokens = if l0_exists {
-            std::fs::read_to_string(&self.identity_path)
+            blocking_io::read_to_string(&self.identity_path)
+                .await
                 .map(|s| s.len() / 4)
                 .unwrap_or(0)
         } else {
@@ -452,32 +455,108 @@ fn build_filing_request(
 
 fn parts_for_embedding(request: &DrawerFilingRequest) -> Vec<crate::types::ContentPart> {
     if request.parts.is_empty() {
-        vec![crate::types::ContentPart::text(request.content.clone())]
+        vec![crate::types::ContentPart::text(request.content.as_str())]
     } else {
         request.parts.clone()
     }
 }
 
-fn drawer_from_request(request: &DrawerFilingRequest, default_filed_at: &str) -> Drawer {
+fn drawer_from_request(
+    request: &DrawerFilingRequest,
+    embedding_parts: Vec<crate::types::ContentPart>,
+    default_filed_at: &str,
+) -> Drawer {
+    // Plain text gets a temporary embedding input, not a stored part.
+    let parts = if request.parts.is_empty() {
+        Vec::new()
+    } else {
+        embedding_parts
+    };
     let mut drawer = Drawer::new(
-        request.id.clone(),
-        request.wing.clone(),
-        request.room.clone(),
-        request.content.clone(),
-        request.added_by.clone(),
+        request.id.as_str(),
+        request.wing.as_str(),
+        request.room.as_str(),
+        request.content.as_str(),
+        request.added_by.as_str(),
     )
-    .with_parts(request.parts.clone())
+    .with_parts(parts)
     .with_chunk_index(request.chunk_index)
-    .with_filed_at(
-        request
-            .filed_at
-            .clone()
-            .unwrap_or_else(|| default_filed_at.to_string()),
-    );
+    .with_filed_at(request.filed_at.as_deref().unwrap_or(default_filed_at));
 
     if let Some(source_file) = request.source_file.as_deref() {
         drawer = drawer.with_source_file(source_file);
     }
 
     drawer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::ContentPart;
+
+    #[tokio::test]
+    async fn identity_render_and_status_preserve_fallbacks() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = AimemDb::memory().await?;
+        let stack = MemoryStack {
+            searcher: Searcher::keyword_only(db.clone()),
+            db,
+            identity_path: dir.path().join("identity.txt"),
+        };
+        let fallback = l0_render(&stack.identity_path).await;
+        assert!(fallback.contains("No identity configured"));
+        let missing = stack.status().await?;
+        assert_eq!(missing["identity_exists"], false);
+        assert_eq!(missing["identity_tokens_est"], 0);
+
+        tokio::fs::write(&stack.identity_path, "  identity text\n").await?;
+        assert_eq!(l0_render(&stack.identity_path).await, "identity text");
+        let valid = stack.status().await?;
+        assert_eq!(valid["identity_exists"], true);
+        assert_eq!(valid["identity_tokens_est"], 4);
+
+        tokio::fs::write(&stack.identity_path, [0xff]).await?;
+        assert_eq!(l0_render(&stack.identity_path).await, fallback);
+        let unreadable = stack.status().await?;
+        assert_eq!(unreadable["identity_exists"], true);
+        assert_eq!(unreadable["identity_tokens_est"], 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn l1_generate_sorts_rooms_but_keeps_drawers_newest_first() -> anyhow::Result<()> {
+        let db = AimemDb::memory().await?;
+        for (id, room, time) in [
+            ("older", "alpha", "2025-01-01T00:00:00Z"),
+            ("newer", "alpha", "2025-01-02T00:00:00Z"),
+            ("latest", "zeta", "2025-01-03T00:00:00Z"),
+        ] {
+            let drawer = Drawer::new(id, "wing", room, id, "test").with_filed_at(time);
+            db.insert_drawer(&drawer, None).await?;
+        }
+        assert_eq!(
+            l1_generate(&db, Some("wing")).await?,
+            "## L1 — ESSENTIAL STORY\n\n[alpha]\n  - newer\n  - older\n\n[zeta]\n  - latest"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn drawer_from_request_keeps_only_explicit_parts() {
+        let request = DrawerFilingRequest::new("id", "wing", "room", "text", "agent");
+        let inputs = parts_for_embedding(&request);
+        assert_eq!(inputs, [ContentPart::text("text")]);
+        let drawer = drawer_from_request(&request, inputs, "default timestamp");
+        assert!(drawer.parts.is_empty());
+        assert_eq!(drawer.filed_at, "default timestamp");
+
+        let request = request
+            .with_parts(vec![ContentPart::image("image/png", vec![1, 2, 3])])
+            .with_filed_at("explicit timestamp");
+        let inputs = parts_for_embedding(&request);
+        let drawer = drawer_from_request(&request, inputs, "default timestamp");
+        assert_eq!(drawer.parts, request.parts);
+        assert_eq!(drawer.filed_at, "explicit timestamp");
+    }
 }

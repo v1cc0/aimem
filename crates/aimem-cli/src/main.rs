@@ -348,9 +348,12 @@ async fn cmd_status(runtime: RuntimeContext) -> Result<()> {
     let total_drawers = runtime.db.drawer_count().await?;
     let (wings, rooms) = runtime.db.taxonomy().await?;
     let embedding_profile = runtime.db.embedding_profile().await?;
-    let identity_exists = runtime.cfg.identity_path.exists();
+    let identity_exists = tokio::fs::try_exists(&runtime.cfg.identity_path)
+        .await
+        .unwrap_or(false);
     let identity_tokens_est = if identity_exists {
-        std::fs::read_to_string(&runtime.cfg.identity_path)
+        tokio::fs::read_to_string(&runtime.cfg.identity_path)
+            .await
             .map(|text| text.len() / 4)
             .unwrap_or(0)
     } else {

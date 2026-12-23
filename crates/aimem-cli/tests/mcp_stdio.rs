@@ -164,3 +164,32 @@ fn mcp_mode_flags_conflict_and_require_mcp_even_with_subcommands() -> anyhow::Re
     }
     Ok(())
 }
+
+#[test]
+fn status_reports_identity_presence_and_token_estimate() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db_path = temp.path().join("aimem.db");
+    let identity_path = temp.path().join("identity.txt");
+    let status = || -> anyhow::Result<String> {
+        let output = Command::new(env!("CARGO_BIN_EXE_aimem"))
+            .arg("--db-path")
+            .arg(&db_path)
+            .arg("status")
+            .env("HOME", temp.path())
+            .env("AIMEM_IDENTITY_PATH", &identity_path)
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(String::from_utf8(output.stdout)?)
+    };
+
+    assert!(status()?.contains("(missing, ~0 tokens)"));
+    std::fs::write(&identity_path, "12345678")?;
+    assert!(status()?.contains("(present, ~2 tokens)"));
+    std::fs::write(&identity_path, [0xff])?;
+    assert!(status()?.contains("(present, ~0 tokens)"));
+    Ok(())
+}

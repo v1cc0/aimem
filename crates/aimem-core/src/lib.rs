@@ -28,6 +28,7 @@
 //! └─────────────────────────────────────────────────────────┘
 //! ```
 
+mod blocking_io;
 pub mod config;
 pub mod convo;
 pub mod db;

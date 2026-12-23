@@ -72,11 +72,10 @@ dependencies = [
 
 [[package]]
 name = "aimem-bench"
-version = "0.5.2"
+version = "0.5.5"
 dependencies = [
  "aimem-core",
  "anyhow",
- "chrono",
  "clap",
  "serde",
  "serde_json",
@@ -86,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "aimem-cli"
-version = "0.5.2"
+version = "0.5.5"
 dependencies = [
  "aimem-core",
  "anyhow",
@@ -103,12 +102,13 @@ dependencies = [
 
 [[package]]
 name = "aimem-core"
-version = "0.5.2"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.23.1",
  "chrono",
+ "futures-executor",
  "hf-hub",
  "md5",
  "ort",

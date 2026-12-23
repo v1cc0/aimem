@@ -1,8 +1,10 @@
 use std::{fs, sync::Arc};
 
 use aimem_core::{
-    AimemDb, ContentPart, Embedder, KnowledgeGraph, Miner, Searcher, convo::ConvoMiner,
-    embedder::EmbedError, layers::l1_generate,
+    AimemDb, Config, ContentPart, Embedder, KnowledgeGraph, MemoryStack, Miner, Searcher,
+    convo::ConvoMiner,
+    embedder::EmbedError,
+    layers::{l0_render, l1_generate},
 };
 use anyhow::Result;
 use async_trait::async_trait;
@@ -53,6 +55,60 @@ async fn assert_mined_batch(
         .await?;
     assert!(hits.iter().any(|drawer| drawer.id == drawers[2].id));
     Ok(())
+}
+
+#[test]
+fn plain_file_operations_work_without_tokio() -> Result<()> {
+    let temp = tempdir()?;
+    let project_dir = temp.path().join("project");
+    let convo_dir = temp.path().join("exports");
+    let cfg = Config {
+        db_path: temp.path().join("palace/nested/aimem.db"),
+        identity_path: temp.path().join("identity.txt"),
+        ..Config::default()
+    };
+    fs::create_dir(&project_dir)?;
+    fs::create_dir(&convo_dir)?;
+    fs::write(project_dir.join("aimem.yaml"), "wing: project\n")?;
+    fs::write(
+        project_dir.join("notes.md"),
+        "Important project notes that are long enough to make a drawer.",
+    )?;
+    fs::write(
+        convo_dir.join("session.txt"),
+        "A valid conversation transcript with enough text for a drawer.",
+    )?;
+    fs::write(&cfg.identity_path, "identity")?;
+    assert!(!temp.path().join("palace").exists());
+
+    futures_executor::block_on(async {
+        assert!(tokio::runtime::Handle::try_current().is_err());
+        let db = AimemDb::open(&cfg.db_path).await?;
+        let project = Miner::new(db.clone(), None)
+            .mine(&project_dir, None, "test", 0, false)
+            .await?;
+        let convo = ConvoMiner::new(db.clone(), None)
+            .mine(&convo_dir, "chat", "archive", "test", 0, false)
+            .await?;
+        assert_eq!(project.drawers_added, 1);
+        assert_eq!(convo.drawers_added, 1);
+        assert_eq!(db.embedding_dimension().await?, None);
+
+        assert!(
+            l0_render(&temp.path().join("missing.txt"))
+                .await
+                .contains("No identity configured")
+        );
+        assert_eq!(l0_render(&cfg.identity_path).await, "identity");
+        let status = MemoryStack::new(db, Arc::new(BatchEmbedder(0)), &cfg)
+            .status()
+            .await?;
+        assert_eq!(status["total_drawers"], 2);
+        assert_eq!(status["identity_exists"], true);
+        assert_eq!(status["identity_tokens_est"], 2);
+        assert!(cfg.db_path.is_file());
+        Ok(())
+    })
 }
 
 #[tokio::test]

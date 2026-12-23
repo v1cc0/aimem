@@ -61,14 +61,14 @@ impl AimemGraph {
         }
 
         let mut nodes: Vec<RoomNode> = room_wings
-            .iter()
-            .map(|(room, (wings, cnt))| {
-                let mut ws: Vec<String> = wings.iter().cloned().collect();
-                ws.sort();
+            .into_iter()
+            .map(|(room, (wings, drawer_count))| {
+                let mut wings: Vec<_> = wings.into_iter().collect();
+                wings.sort();
                 RoomNode {
-                    room: room.clone(),
-                    wings: ws,
-                    drawer_count: *cnt,
+                    room,
+                    wings,
+                    drawer_count,
                 }
             })
             .collect();
@@ -95,11 +95,11 @@ impl AimemGraph {
     ) -> Result<Vec<TraversalNode>, GraphError> {
         let (nodes, _) = self.build().await?;
         let Some(start) = nodes.iter().find(|n| n.room == start_room) else {
-            let suggestions: Vec<String> = nodes
+            let suggestions: Vec<&str> = nodes
                 .iter()
                 .filter(|n| n.room.contains(start_room) || start_room.contains(n.room.as_str()))
                 .take(5)
-                .map(|n| n.room.clone())
+                .map(|n| n.room.as_str())
                 .collect();
             return Ok(vec![TraversalNode {
                 room: format!("Room '{start_room}' not found. Suggestions: {suggestions:?}"),
@@ -176,10 +176,10 @@ impl AimemGraph {
     ) -> Result<Vec<Tunnel>, GraphError> {
         let (_, mut tunnels) = self.build().await?;
         if let Some(wa) = wing_a {
-            tunnels.retain(|t| t.wings.contains(&wa.to_string()));
+            tunnels.retain(|t| t.wings.iter().any(|wing| wing == wa));
         }
         if let Some(wb) = wing_b {
-            tunnels.retain(|t| t.wings.contains(&wb.to_string()));
+            tunnels.retain(|t| t.wings.iter().any(|wing| wing == wb));
         }
         tunnels.sort_by(|a, b| b.drawer_count.cmp(&a.drawer_count));
         tunnels.truncate(50);
@@ -190,14 +190,14 @@ impl AimemGraph {
     pub async fn stats(&self) -> Result<serde_json::Value, GraphError> {
         let (nodes, mut tunnels) = self.build().await?;
         tunnels.sort_by(|a, b| b.drawer_count.cmp(&a.drawer_count));
-        let mut rooms_per_wing: HashMap<String, usize> = HashMap::new();
+        let mut rooms_per_wing: HashMap<&str, usize> = HashMap::new();
         for node in &nodes {
             for wing in &node.wings {
-                *rooms_per_wing.entry(wing.clone()).or_default() += 1;
+                *rooms_per_wing.entry(wing).or_default() += 1;
             }
         }
-        let mut rpw: Vec<(String, usize)> = rooms_per_wing.into_iter().collect();
-        rpw.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        let mut rpw: Vec<_> = rooms_per_wing.into_iter().collect();
+        rpw.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
 
         Ok(serde_json::json!({
             "total_rooms": nodes.len(),
@@ -327,6 +327,17 @@ mod tests {
         let tunnels = graph.find_tunnels(None, None).await.unwrap();
         let rooms: Vec<_> = tunnels.iter().map(|t| t.room.as_str()).collect();
         assert_eq!(rooms, ["goal", "alpha", "zeta"]);
+        let tunnels = graph
+            .find_tunnels(Some("left"), Some("east"))
+            .await
+            .unwrap();
+        let rooms: Vec<_> = tunnels.iter().map(|t| t.room.as_str()).collect();
+        assert_eq!(rooms, ["zeta"]);
+        let missing = graph.traverse("alph", 2).await.unwrap();
+        assert_eq!(
+            missing[0].room,
+            "Room 'alph' not found. Suggestions: [\"alpha\"]"
+        );
         assert_eq!(
             graph.stats().await.unwrap()["top_tunnels"],
             json!([
