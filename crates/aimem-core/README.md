@@ -1,6 +1,6 @@
 # aimem-core
 
-**Language / 语言 / 言語:** English | [简体中文](https://github.com/v1cc0/aimem/blob/v0.5.5/crates/aimem-core/README.zh-CN.md) | [日本語](https://github.com/v1cc0/aimem/blob/v0.5.5/crates/aimem-core/README.ja.md)
+**Language / 语言 / 言語:** English | [简体中文](https://github.com/v1cc0/aimem/blob/v0.6.0/crates/aimem-core/README.zh-CN.md) | [日本語](https://github.com/v1cc0/aimem/blob/v0.6.0/crates/aimem-core/README.ja.md)
 
 `aimem-core` is AiMem's Rust core library.
 
@@ -17,9 +17,9 @@ It provides:
 - Unicode/CJK/Kana-aware keyword fallback for Chinese and Japanese retrieval
 - reproducible text and deterministic multimodal truth benchmarks in the repository
 
-## Version 0.5.5
+## Version 0.6.0
 
-AiMem uses Turso `0.9.0-pre.10` for the full-text search build fix. If your application depends directly on Turso, use the same version. The CLI and stdio MCP server are available in `aimem-cli`. [0.5.5 release notes](https://github.com/v1cc0/aimem/releases/tag/v0.5.5)
+Searches scoped by Wing or Room now retain full-text ranking. AiMem still uses Turso `0.9.0-pre.10`; if your application depends directly on Turso, use the same version. The CLI and stdio MCP server are available in `aimem-cli`. [0.6.0 release notes](https://github.com/v1cc0/aimem/releases/tag/v0.6.0)
 
 ### Upgrading from MiniLM
 
@@ -32,7 +32,7 @@ If your code matches `EmbedError::Fastembed`, switch to `EmbedError::Local`. Use
 Use Rust 1.95 or newer. The examples also use Tokio and Anyhow.
 
 ```bash
-cargo add aimem-core@0.5.5 anyhow
+cargo add aimem-core@0.6.0 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 

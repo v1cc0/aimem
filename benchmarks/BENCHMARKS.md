@@ -6,12 +6,12 @@ The first committed benchmark is intentionally tiny: a 9-question English /
 Chinese / Japanese text fixture used to prove the harness and expose language
 regressions before we wire LongMemEval-scale or multimodal runs.
 
-## MCP Plain vs. RAG (AiMem 0.5.5)
+## MCP Plain vs. RAG (AiMem 0.6.0)
 
-**Plain matched RAG on all 18 same-language questions. RAG found the right
-record in the top five for 9/9 translated questions, compared with 2/9 for
-Plain.** RAG's median warm query took about 118 ms on this machine; Plain's
-median was about 0.45 ms.
+**Both modes ranked the right record first on all 18 same-language questions.
+RAG found the right record in the top five for 9/9 translated questions,
+compared with 0/9 for Plain.** Median warm queries took 113–116 ms in RAG and
+about 0.48 ms in Plain on this machine.
 
 ### Retrieval quality
 
@@ -28,8 +28,8 @@ expected session IDs. No model-generated answers are scored.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Same-language text | 9 | 9/9 | 9/9 | 9/9 | 9/9 | 1.000 | 1.000 |
 | Same-language attachment text | 9 | 9/9 | 9/9 | 9/9 | 9/9 | 1.000 | 1.000 |
-| Translated text questions | 9 | 0/9 | 2/9 | 2/9 | 9/9 | 0.050 | 0.443 |
-| **Total** | **27** | **18/27** | **20/27** | **20/27** | **27/27** | **0.683** | **0.814** |
+| Translated text questions | 9 | 0/9 | 2/9 | 0/9 | 9/9 | 0.000 | 0.509 |
+| **Total** | **27** | **18/27** | **20/27** | **18/27** | **27/27** | **0.667** | **0.836** |
 
 `R@k` counts questions with the expected session in the first *k* results.
 `MRR@5` averages `1 / rank` for the first correct hit, with zero for a miss.
@@ -37,7 +37,7 @@ Repeated queries measure latency, not extra quality samples.
 
 ### MCP latency
 
-Measured on 2026-12-23 with the optimized crates.io AiMem 0.5.5 build on Linux
+Measured on 2026-12-23 with the optimized AiMem 0.6.0 build on Linux
 x86-64 (AMD Ryzen 5 5600G), with the model already cached on disk. Time is from
 sending one `aimem_search` request to receiving the response over local stdio.
 First-search timing uses a fresh server after `initialize` and `aimem_status`;
@@ -49,19 +49,20 @@ and measured six first searches and 324 warm searches per mode.
 
 | Mode | First search p50 (ms) | Warm p50 (ms) | Warm p95 (ms) |
 | --- | ---: | ---: | ---: |
-| Plain (`--mcp`) | 0.678–0.685 | 0.454–0.456 | 5.549–5.582 |
-| RAG (`--mcp --rag`) | 955.625–964.819 | 118.157–118.321 | 123.931–126.164 |
+| Plain (`--mcp`) | 1.233–1.271 | 0.477–0.481 | 6.425–6.426 |
+| RAG (`--mcp --rag`) | 930.059–933.787 | 112.986–115.641 | 120.428–122.552 |
 
-For this small fixture, Plain works well when query and source share words.
-RAG recovered seven additional translated queries within five results, but put
-only two of the nine first. Do not generalize these ratios to large databases.
-Some scoped queries triggered Turso 0.9.0-pre.10's `fts_score` error and AiMem
-used its keyword fallback. The results measure the shipped MCP behavior with
-that fallback, not isolated FTS or vector performance.
+Compared with [AiMem 0.5.5 on the same fixture](https://github.com/v1cc0/aimem/blob/cdb2e52/benchmarks/BENCHMARKS.md),
+Plain found 0/9 translated questions in the top five instead of 2/9. RAG
+still found 9/9, with translated-question MRR@5 up from 0.443 to 0.509.
+0.6.0 fixes the scoped Turso `fts_score` planner error seen in 0.5.5;
+the keyword fallback still handles empty FTS results and supported errors.
+These results measure end-to-end MCP behavior on a small fixture, not isolated
+FTS or vector performance. Do not generalize them to large databases.
 
 ### Reproduce
 
-From the repository root, with the 0.5.5 binary and its local model already in
+From the repository root, with the 0.6.0 binary and its local model already in
 the Hugging Face cache:
 
 ```bash

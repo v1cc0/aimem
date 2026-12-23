@@ -72,7 +72,7 @@ dependencies = [
 
 [[package]]
 name = "aimem-bench"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "aimem-core",
  "anyhow",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "aimem-cli"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "aimem-core",
  "anyhow",
@@ -102,7 +102,7 @@ dependencies = [
 
 [[package]]
 name = "aimem-core"
-version = "0.5.5"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "async-trait",

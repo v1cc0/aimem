@@ -1,6 +1,6 @@
 # aimem-core
 
-**语言 / Language / 言語：** [English](https://github.com/v1cc0/aimem/blob/v0.5.5/crates/aimem-core/README.md) | 简体中文 | [日本語](https://github.com/v1cc0/aimem/blob/v0.5.5/crates/aimem-core/README.ja.md)
+**语言 / Language / 言語：** [English](https://github.com/v1cc0/aimem/blob/v0.6.0/crates/aimem-core/README.md) | 简体中文 | [日本語](https://github.com/v1cc0/aimem/blob/v0.6.0/crates/aimem-core/README.ja.md)
 
 `aimem-core` 是 AiMem 的 Rust 核心库。
 
@@ -9,9 +9,9 @@
 - 提供记忆分层、知识图谱和多模态内容类型。
 - 检查向量服务、模型和维度，防止混用不兼容的向量。
 
-## 0.5.5 版本
+## 0.6.0 版本
 
-AiMem 使用包含全文搜索编译修复的 Turso `0.9.0-pre.10`。如果你的应用也直接依赖 Turso，请使用相同版本。命令行工具和 MCP 服务由 `aimem-cli` 提供。[0.5.5 发布说明](https://github.com/v1cc0/aimem/releases/tag/v0.5.5)
+按 Wing 或 Room 限定范围的搜索现在会保留全文搜索排名。AiMem 仍使用 Turso `0.9.0-pre.10`。如果你的应用也直接依赖 Turso，请使用相同版本。命令行工具和 MCP 服务由 `aimem-cli` 提供。[0.6.0 发布说明](https://github.com/v1cc0/aimem/releases/tag/v0.6.0)
 
 ### 从 MiniLM 迁移
 
@@ -24,7 +24,7 @@ EmbeddingGemma 2 ONNX Q8 使用 768 维向量。迁移 MiniLM 数据库时，请
 需要 Rust 1.95 或更新版本。示例还会用到 Tokio 和 Anyhow。
 
 ```bash
-cargo add aimem-core@0.5.5 anyhow
+cargo add aimem-core@0.6.0 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 

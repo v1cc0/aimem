@@ -2,11 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-23
+
+### BREAKING CHANGES — compatibility notice for upgrades from before 0.5.5
+
+- **Plain is the MCP default, as of 0.5.5.** `aimem --mcp` searches by keyword and writes text without loading an embedding model or creating new vectors. To keep hybrid keyword and vector search, use `aimem --mcp --rag` (client args: `["--mcp", "--rag"]`).
+- **No new public API breaks or database schema migrations in 0.6.0.** Both modes can use the same existing database and preserve stored vectors. Switching to RAG does not generate vectors for records written in Plain mode.
+
+### Added
+
+- Added a [repository skill for MCP clients](https://github.com/v1cc0/aimem/blob/v0.6.0/skill/SKILL.md) that covers setup, scoped recall, filing, and deletion.
+- Added a [Plain vs. RAG MCP benchmark](https://github.com/v1cc0/aimem/blob/v0.6.0/benchmarks/mcp_modes.py) that compares retrieval quality and latency over stdio on the same fixture database. The [benchmark notes](https://github.com/v1cc0/aimem/blob/v0.6.0/benchmarks/BENCHMARKS.md) report the 0.6.0 rerun and compare it with 0.5.5.
 
 ### Fixed
 
-- Fixed a Turso query-planning error that made Wing and Room searches fall back from scored full-text search. The result limit is applied after filtering.
+- Fixed a Turso query-planning error that made searches scoped by Wing, Room, or both fall back from scored full-text search. Results retain their full-text ranking, and the result limit is applied after scope filtering.
 
 ## [0.5.5] - 2026-12-23
 

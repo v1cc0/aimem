@@ -1,6 +1,6 @@
 # aimem-core
 
-**Language / 语言 / 言語:** [English](https://github.com/v1cc0/aimem/blob/v0.5.5/crates/aimem-core/README.md) | [简体中文](https://github.com/v1cc0/aimem/blob/v0.5.5/crates/aimem-core/README.zh-CN.md) | 日本語
+**Language / 语言 / 言語:** [English](https://github.com/v1cc0/aimem/blob/v0.6.0/crates/aimem-core/README.md) | [简体中文](https://github.com/v1cc0/aimem/blob/v0.6.0/crates/aimem-core/README.zh-CN.md) | 日本語
 
 `aimem-core` は AiMem の Rust コアライブラリです。
 
@@ -9,9 +9,9 @@
 - 記憶の階層、知識グラフ、マルチモーダル型 `ContentPart` を提供します。
 - 埋め込みのプロバイダー、モデル、次元を確認し、互換性のないベクトルの混在を防ぎます。
 
-## バージョン 0.5.5
+## バージョン 0.6.0
 
-AiMem は、全文検索のビルド修正を含む Turso `0.9.0-pre.10` を使用しています。アプリケーションが Turso にも直接依存する場合は、同じバージョンを指定してください。CLI と MCP サーバーは `aimem-cli` に含まれます。[0.5.5 リリースノート](https://github.com/v1cc0/aimem/releases/tag/v0.5.5)
+Wing や Room で絞り込んだ検索でも、全文検索のスコアに基づく順位が保たれます。AiMem は引き続き Turso `0.9.0-pre.10` を使います。アプリケーションが Turso にも直接依存する場合は、同じバージョンを指定してください。CLI と MCP サーバーは `aimem-cli` に含まれます。[0.6.0 リリースノート](https://github.com/v1cc0/aimem/releases/tag/v0.6.0)
 
 ### MiniLM からの移行
 
@@ -24,7 +24,7 @@ EmbeddingGemma 2 ONNX Q8 は 768 次元のベクトルを使用します。MiniL
 Rust 1.95 以降が必要です。サンプルでは Tokio と Anyhow も使用します。
 
 ```bash
-cargo add aimem-core@0.5.5 anyhow
+cargo add aimem-core@0.6.0 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 
