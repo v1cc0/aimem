@@ -40,7 +40,9 @@ aimem wake-up
 
 ## MCP
 
-运行 `aimem --mcp` 可启动通过标准输入输出通信的 MCP 服务。如果客户端使用 `mcpServers` 配置，请加入以下条目。
+**MCP 迁移提示：`aimem --mcp` 现在默认使用 plain 模式。要保留原有的关键词与本地向量混合搜索，请运行 `aimem --mcp --rag`。** 这些模式设置适用于从当前源码构建的版本，不适用于已发布的 0.5.2。
+
+要显式指定 plain 模式，运行 `aimem --mcp --plain`。如果客户端使用 `mcpServers` 配置，以下条目会通过标准输入输出启动 MCP 服务，使用默认的 plain 模式。
 
 ```json
 {
@@ -53,7 +55,11 @@ aimem wake-up
 }
 ```
 
-如果客户端原来启动的是 `aimem-mcp`，把命令改为 `aimem`，并加入 `--mcp` 参数。可以继续使用原来的数据库路径。要显式指定数据库，可在参数数组中加入 `"--db-path", "/path/to/aimem.db"`，也可以设置 `AIMEM_DB_PATH`。
+要显式指定 plain 模式，将 `"args"` 设为 `["--mcp", "--plain"]`；要切换到 RAG 模式，则设为 `["--mcp", "--rag"]`。
+
+plain 模式使用关键词搜索，只检查文本完全相同的重复项。它不会下载或加载向量模型，也不会运行推理或生成新向量。两种模式共用同一个本地记忆宫殿数据库，已有向量会保留。首次使用 RAG 模式时，可能需要下载本地模型。在 plain 模式下新增的记录仍可在 RAG 模式下通过关键词找到，切换模式不会自动为这些记录生成向量。单独运行 `aimem mine` 或 `aimem search` 的行为不变。
+
+如果客户端仍在启动 `aimem-mcp`，请把命令改为 `aimem`，并使用上面的参数数组之一。可以继续使用原来的数据库路径。要显式指定数据库，可在参数数组中加入 `"--db-path", "/path/to/aimem.db"`，也可以设置 `AIMEM_DB_PATH`。
 
 ### 工具
 
@@ -61,12 +67,12 @@ aimem wake-up
 - `aimem_search`, `aimem_check_duplicate`, `aimem_add_drawer`, `aimem_delete_drawer`
 - `codex_record_repo`, `codex_record_experience`, `codex_record_command`, `codex_record_round_summary`, `codex_search_experience`, `codex_context`, `codex_delete_experience`
 
-`codex_*` 工具用于存取你主动提交的仓库笔记、测试结果和开发经验。`codex_record_repo` 可以查看指定仓库内已知的项目清单文件和 Git 元数据。[MCP 冒烟测试](docs/private-codex-mcp-smoke-test.md)
+`codex_*` 工具用于存取你主动提交的仓库笔记、测试结果和开发经验。在两种 MCP 模式下，经验检索都只用关键词。`codex_record_repo` 可以查看指定仓库内已知的项目清单文件和 Git 元数据。[MCP 冒烟测试](docs/private-codex-mcp-smoke-test.md)
 
 ## 搜索和向量模型
 
-- **默认在本地生成向量。** 语义搜索使用 [EmbeddingGemma 2 ONNX Q8](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX)，生成归一化的 768 维向量。首次使用会下载约 314 MB 的模型权重及分词器，之后可使用缓存离线运行。本地模型处理文本，最多保留 8,192 个词元。
-- **支持关键词搜索。** 只导入文本的记录也能搜索。向量模型可用时，AiMem 会合并关键词和向量搜索结果。关键词回退支持中文和日文。
+- **启用时使用本地向量模型。** 本地语义搜索使用 [EmbeddingGemma 2 ONNX Q8](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX)，生成归一化的 768 维向量。首次使用会下载约 314 MB 的模型权重及分词器，之后可使用缓存离线运行。本地模型处理文本，最多保留 8,192 个词元。
+- **支持关键词搜索。** 只导入文本的记录也能搜索。向量模型可用时，命令行搜索和 RAG 模式下的 MCP 搜索会合并关键词与向量结果。关键词回退支持中文和日文。
 - **可选远程向量模型。** 运行 `aimem mine` 或 `aimem search` 时，可以设置 `GEMINI_API_KEY` 或传入 `--gemini-key` 来使用 Gemini。Rust 接口支持将显式传入的文本、数据 URI 和原始字节交给远程模型。单独传入文件 URI 不会上传文件。
 
 ## 配置

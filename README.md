@@ -40,7 +40,9 @@ aimem wake-up
 
 ## MCP
 
-Start the stdio server with `aimem --mcp`. For clients that use an `mcpServers` configuration, add this entry.
+**MCP migration: `aimem --mcp` now defaults to plain mode. To keep the previous hybrid search (keywords + local vectors), run `aimem --mcp --rag`.** These mode settings apply to builds from this source, not the published 0.5.2 release.
+
+To select plain mode explicitly, run `aimem --mcp --plain`. For clients that use an `mcpServers` configuration, this entry starts the stdio server in the default plain mode.
 
 ```json
 {
@@ -53,7 +55,11 @@ Start the stdio server with `aimem --mcp`. For clients that use an `mcpServers` 
 }
 ```
 
-If your client already launches `aimem-mcp`, change the command to `aimem` and add `--mcp` to the arguments. Keep your existing database path. To choose a database explicitly, add `"--db-path", "/path/to/aimem.db"` to the argument array or set `AIMEM_DB_PATH`.
+To select plain mode explicitly, set `"args": ["--mcp", "--plain"]`. To switch to RAG, set `"args": ["--mcp", "--rag"]`.
+
+Plain mode uses keyword search and checks for exact text duplicates. It does not download or load an embedding model, run inference, or create new vectors. Both modes use the same local palace database and keep existing vectors. RAG mode may download the local model on first use. Records added in plain mode remain keyword-searchable in RAG mode, but switching modes does not generate vectors for them. Standalone `aimem mine` and `aimem search` are unchanged.
+
+If your client still launches `aimem-mcp`, change the command to `aimem` and use one of the argument arrays above. Keep your existing database path. To choose a database explicitly, add `"--db-path", "/path/to/aimem.db"` to the argument array or set `AIMEM_DB_PATH`.
 
 ### Tools
 
@@ -61,12 +67,12 @@ If your client already launches `aimem-mcp`, change the command to `aimem` and a
 - `aimem_search`, `aimem_check_duplicate`, `aimem_add_drawer`, `aimem_delete_drawer`
 - `codex_record_repo`, `codex_record_experience`, `codex_record_command`, `codex_record_round_summary`, `codex_search_experience`, `codex_context`, `codex_delete_experience`
 
-The `codex_*` tools store and retrieve records you submit explicitly, such as repository notes, test results, and lessons learned. `codex_record_repo` can inspect known manifests and Git metadata for the supplied repository. [MCP smoke test](docs/private-codex-mcp-smoke-test.md)
+The `codex_*` tools store and retrieve records you submit explicitly, such as repository notes, test results, and lessons learned. Experience lookup uses keywords only, regardless of MCP mode. `codex_record_repo` can inspect known manifests and Git metadata for the supplied repository. [MCP smoke test](docs/private-codex-mcp-smoke-test.md)
 
 ## Search and embeddings
 
-- **Local by default.** Semantic search uses [EmbeddingGemma 2 ONNX Q8](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX) to generate normalized 768-dimensional vectors. The first use downloads about 314 MB of model weights plus the tokenizer. Later runs can use the cache offline. Local inference processes text with a limit of 8,192 tokens.
-- **Keyword search.** Text-only records are searchable. When an embedding model is available, AiMem combines keyword and vector results. Keyword fallback supports Chinese and Japanese.
+- **Local embeddings when enabled.** Local semantic search uses [EmbeddingGemma 2 ONNX Q8](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX) to generate normalized 768-dimensional vectors. The first use downloads about 314 MB of model weights plus the tokenizer. Later runs can use the cache offline. Local inference processes text with a limit of 8,192 tokens.
+- **Keyword search.** Text-only records are searchable. CLI search and MCP in RAG mode combine keyword and vector results when an embedding model is available. Keyword fallback supports Chinese and Japanese.
 - **Optional remote embedding.** For `aimem mine` and `aimem search`, set `GEMINI_API_KEY` or pass `--gemini-key` to use Gemini. The Rust API accepts text, data URIs, and raw bytes for remote embedding. Supplying a file URI alone does not upload the file.
 
 ## Configuration

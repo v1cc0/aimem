@@ -40,7 +40,9 @@ aimem wake-up
 
 ## MCP
 
-`aimem --mcp` で、標準入出力を使う MCP サーバーを起動できます。`mcpServers` 形式のクライアントには、次の設定を追加します。
+**MCP の移行について：`aimem --mcp` の既定は plain モードになりました。従来どおりキーワード検索とローカルのベクトル検索を組み合わせるには、`aimem --mcp --rag` を実行してください。** このモード設定は現在のソースからビルドしたバージョン向けで、公開済みの 0.5.2 には適用されません。
+
+plain モードを明示するには、`aimem --mcp --plain` を実行します。`mcpServers` 形式のクライアントでは、次の設定で標準入出力を使う MCP サーバーが既定の plain モードで起動します。
 
 ```json
 {
@@ -53,7 +55,11 @@ aimem wake-up
 }
 ```
 
-従来 `aimem-mcp` を起動していたクライアントでは、コマンドを `aimem` に変更し、引数に `--mcp` を追加してください。これまでのデータベースのパスをそのまま使えます。パスを明示する場合は、引数配列に `"--db-path", "/path/to/aimem.db"` を追加するか、`AIMEM_DB_PATH` を設定します。
+plain モードを明示するには `"args"` を `["--mcp", "--plain"]` に、RAG モードに切り替えるには `["--mcp", "--rag"]` に設定します。
+
+plain モードではキーワード検索を行い、重複の判定にはテキストの完全一致だけを使います。埋め込みモデルのダウンロードや読み込み、推論は行わず、新しいベクトルも生成しません。どちらのモードもメモリパレスに同じローカルデータベースを使い、既存のベクトルはそのまま残ります。RAG モードの初回利用時には、ローカルモデルがダウンロードされることがあります。plain モードで追加した記録も RAG モードでキーワード検索できますが、切り替えてもそれらのベクトルは自動生成されません。`aimem mine` と `aimem search` を直接実行したときの動作は変わりません。
+
+従来の `aimem-mcp` を起動しているクライアントでは、コマンドを `aimem` に変更し、引数は上記のいずれかを使ってください。これまでのデータベースのパスをそのまま使えます。パスを明示する場合は、引数配列に `"--db-path", "/path/to/aimem.db"` を追加するか、`AIMEM_DB_PATH` を設定します。
 
 ### ツール
 
@@ -61,12 +67,12 @@ aimem wake-up
 - `aimem_search`, `aimem_check_duplicate`, `aimem_add_drawer`, `aimem_delete_drawer`
 - `codex_record_repo`, `codex_record_experience`, `codex_record_command`, `codex_record_round_summary`, `codex_search_experience`, `codex_context`, `codex_delete_experience`
 
-`codex_*` ツールでは、明示的に渡したリポジトリのメモ、テスト結果、開発で得た知見を保存して検索できます。`codex_record_repo` は指定したリポジトリの既知のマニフェストや Git メタデータを確認できます。[MCP の動作確認手順](docs/private-codex-mcp-smoke-test.md)
+`codex_*` ツールでは、明示的に渡したリポジトリのメモ、テスト結果、開発で得た知見を保存して検索できます。知見の検索は、どちらの MCP モードでもキーワードのみを使います。`codex_record_repo` は指定したリポジトリの既知のマニフェストや Git メタデータを確認できます。[MCP の動作確認手順](docs/private-codex-mcp-smoke-test.md)
 
 ## 検索と埋め込み
 
-- **既定はローカル処理。** 意味検索では [EmbeddingGemma 2 ONNX Q8](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX) が正規化した 768 次元ベクトルを生成します。初回は約 314 MB のモデルの重みとトークナイザーを取得し、以後はキャッシュでオフライン実行できます。ローカルモデルはテキストを最大 8,192 トークンまで処理します。
-- **キーワード検索。** テキストだけを保存した記録も検索できます。埋め込みモデルが使える場合は、キーワード検索とベクトル検索の結果を組み合わせます。キーワードによる代替検索は日本語と中国語に対応します。
+- **埋め込みを有効にした場合のローカル処理。** ローカルの意味検索では [EmbeddingGemma 2 ONNX Q8](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX) が正規化した 768 次元ベクトルを生成します。初回は約 314 MB のモデルの重みとトークナイザーを取得し、以後はキャッシュでオフライン実行できます。ローカルモデルはテキストを最大 8,192 トークンまで処理します。
+- **キーワード検索。** テキストだけを保存した記録も検索できます。埋め込みモデルが使える場合、CLI の検索と RAG モードの MCP 検索では、キーワード検索とベクトル検索の結果を組み合わせます。キーワードによる代替検索は日本語と中国語に対応します。
 - **任意でリモート処理。** `aimem mine` と `aimem search` では、`GEMINI_API_KEY` を設定するか `--gemini-key` を渡すと Gemini を使えます。Rust API からは明示的に渡したテキスト、データ URI、バイト列を送信できます。ファイルの URI だけを渡してもファイルはアップロードされません。
 
 ## 設定

@@ -1,15 +1,21 @@
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
-#[test]
-fn mcp_uses_the_cli_database_and_keeps_stdout_for_json_rpc() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
-    let db_path = temp.path().join("aimem.db");
+fn run_mcp(
+    db_path: &Path,
+    mode_flag: Option<&str>,
+    requests: &[Value],
+) -> anyhow::Result<Vec<Value>> {
     let mut server = Command::new(env!("CARGO_BIN_EXE_aimem"))
         .args(["--mcp", "--db-path"])
-        .arg(&db_path)
+        .arg(db_path)
+        .args(mode_flag)
+        .env("HOME", db_path.parent().unwrap())
+        .env("HF_HUB_CACHE", db_path.with_extension("hf-cache"))
+        .env("HF_ENDPOINT", "not-a-url")
         .env("RUST_LOG", "debug")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -17,35 +23,9 @@ fn mcp_uses_the_cli_database_and_keeps_stdout_for_json_rpc() -> anyhow::Result<(
         .spawn()?;
 
     let mut stdin = server.stdin.take().expect("piped stdin");
-    writeln!(
-        stdin,
-        "{}",
-        json!({"jsonrpc":"2.0","id":1,"method":"initialize"})
-    )?;
-    writeln!(
-        stdin,
-        "{}",
-        json!({"jsonrpc":"2.0","method":"notifications/initialized"})
-    )?;
-    writeln!(
-        stdin,
-        "{}",
-        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})
-    )?;
-    writeln!(
-        stdin,
-        "{}",
-        json!({
-            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
-            "params": {
-                "name": "codex_record_experience",
-                "arguments": {
-                    "repo_path": "./test-repo", "kind": "testing",
-                    "problem": "Check MCP startup.", "solution": "Start aimem with --mcp."
-                }
-            }
-        })
-    )?;
+    for request in requests {
+        writeln!(stdin, "{request}")?;
+    }
     drop(stdin);
 
     let output = server.wait_with_output()?;
@@ -54,11 +34,48 @@ fn mcp_uses_the_cli_database_and_keeps_stdout_for_json_rpc() -> anyhow::Result<(
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let responses = std::str::from_utf8(&output.stdout)?
+    Ok(std::str::from_utf8(&output.stdout)?
         .lines()
-        .map(serde_json::from_str::<Value>)
-        .collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(responses.len(), 3);
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?)
+}
+
+fn tool_call(id: u64, name: &str, arguments: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
+}
+
+fn tool_payload(response: &Value) -> anyhow::Result<Value> {
+    let payload = response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected tool result, got {response}"));
+    Ok(serde_json::from_str(payload)?)
+}
+
+#[test]
+fn mcp_defaults_to_plain_and_uses_the_cli_database_over_stdio() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db_path = temp.path().join("aimem.db");
+    let responses = run_mcp(
+        &db_path,
+        None,
+        &[
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize"}),
+            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+            tool_call(
+                3,
+                "codex_record_experience",
+                json!({
+                    "repo_path": "./test-repo", "kind": "testing",
+                    "problem": "Check MCP startup.", "solution": "Start aimem with --mcp."
+                }),
+            ),
+            tool_call(4, "aimem_status", json!({})),
+            tool_call(5, "aimem_search", json!({ "query": "zzzzzz" })),
+        ],
+    )?;
+
+    assert_eq!(responses.len(), 5);
     assert_eq!(responses[0]["id"], 1);
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "aimem");
     let tools = responses[1]["result"]["tools"]
@@ -69,16 +86,19 @@ fn mcp_uses_the_cli_database_and_keeps_stdout_for_json_rpc() -> anyhow::Result<(
             .iter()
             .any(|tool| tool["name"] == "codex_record_experience")
     );
-    let payload = responses[2]["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_else(|| panic!("expected tool result, got {}", responses[2]));
-    let recorded: Value = serde_json::from_str(payload)?;
+    let recorded = tool_payload(&responses[2])?;
     assert_eq!(recorded["recorded"], true);
+    assert_eq!(tool_payload(&responses[3])?["mode"], "plain");
+    let miss = tool_payload(&responses[4])?;
+    assert_eq!(miss["strategy"], "none");
+    assert_eq!(miss["results"], json!([]));
+    assert!(miss.get("semantic_error").is_none());
 
     let output = Command::new(env!("CARGO_BIN_EXE_aimem"))
         .arg("--db-path")
         .arg(&db_path)
         .arg("status")
+        .env("HOME", temp.path())
         .output()?;
     assert!(
         output.status.success(),
@@ -87,5 +107,60 @@ fn mcp_uses_the_cli_database_and_keeps_stdout_for_json_rpc() -> anyhow::Result<(
     );
     assert!(std::str::from_utf8(&output.stdout)?.contains("drawers: 1"));
 
+    for (flag, mode) in [("--plain", "plain"), ("--rag", "rag")] {
+        let responses = run_mcp(
+            &db_path,
+            Some(flag),
+            &[
+                tool_call(1, "aimem_status", json!({})),
+                tool_call(2, "aimem_search", json!({ "query": "zzzzzz" })),
+                tool_call(3, "aimem_search", json!({ "query": "startup" })),
+            ],
+        )?;
+        let status = tool_payload(&responses[0])?;
+        assert_eq!(status["mode"], mode);
+        assert_eq!(status["total_drawers"], 1);
+        let hit = tool_payload(&responses[2])?;
+        assert_eq!(hit["strategy"], "keyword");
+        assert_eq!(hit["results"][0]["id"], recorded["drawer"]["id"]);
+        assert!(hit.get("semantic_error").is_none());
+        let miss = tool_payload(&responses[1])?;
+        assert_eq!(miss["strategy"], "none");
+        assert_eq!(miss["results"], json!([]));
+        if flag == "--rag" {
+            assert_eq!(
+                miss["semantic_error"],
+                "failed to load local embedding model"
+            );
+        } else {
+            assert!(miss.get("semantic_error").is_none());
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn mcp_mode_flags_conflict_and_require_mcp_even_with_subcommands() -> anyhow::Result<()> {
+    for (args, error) in [
+        (&["--mcp", "--plain", "--rag"][..], "cannot be used with"),
+        (&["--plain"][..], "required arguments were not provided"),
+        (&["--rag"][..], "required arguments were not provided"),
+        (&["--plain", "status"][..], "--plain requires --mcp"),
+        (&["--rag", "status"][..], "--rag requires --mcp"),
+        (&["status", "--plain"][..], "unexpected argument '--plain'"),
+        (&["status", "--rag"][..], "unexpected argument '--rag'"),
+        (
+            &["--mcp", "status"][..],
+            "--mcp cannot be combined with a subcommand",
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_aimem"))
+            .args(args)
+            .output()?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains(error), "{args:?}: {stderr}");
+    }
     Ok(())
 }

@@ -27,20 +27,32 @@ fn is_embedding_profile_mismatch(err: &DbError) -> bool {
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Plain,
+    Rag,
+}
+
 struct ServerState {
     db: AimemDb,
     db_path: PathBuf,
+    mode: Mode,
     embedder: Mutex<Option<Arc<dyn Embedder>>>,
-    embedder_loading_enabled: bool,
+    load_embedder: fn() -> Result<Arc<dyn Embedder>>,
 }
 
 impl ServerState {
-    fn new(db: AimemDb, db_path: PathBuf, embedder_loading_enabled: bool) -> Self {
+    fn new(db: AimemDb, db_path: PathBuf, mode: Mode) -> Self {
         Self {
             db,
             db_path,
+            mode,
             embedder: Mutex::new(None),
-            embedder_loading_enabled,
+            load_embedder: || {
+                Ok(Arc::new(
+                    LocalEmbedder::new().context("failed to load local embedding model")?,
+                ))
+            },
         }
     }
 
@@ -50,6 +62,7 @@ impl ServerState {
         let embedding_profile = self.db.embedding_profile().await?;
 
         Ok(json!({
+            "mode": match self.mode { Mode::Plain => "plain", Mode::Rag => "rag" },
             "total_drawers": total_drawers,
             "wings": counts_vec_to_map(wings),
             "rooms": counts_vec_to_map(rooms),
@@ -96,65 +109,36 @@ impl ServerState {
             .keyword_fallback_search(query, wing, room, limit)
             .await?;
 
-        match self.ensure_embedder().await {
-            Ok(embedder) => {
+        let hybrid_results = match self.embedder().await {
+            Ok(Some(embedder)) => {
                 let searcher = Searcher::new(self.db.clone(), embedder);
-                let hybrid_results = searcher.hybrid_search(query, wing, room, limit).await?;
-
-                if !hybrid_results.is_empty() {
-                    Ok(search_payload(
-                        query,
-                        limit,
-                        wing,
-                        room,
-                        "hybrid",
-                        hybrid_results,
-                        Vec::new(),
-                    ))
-                } else if !keyword_results.is_empty() {
-                    Ok(search_payload(
-                        query,
-                        limit,
-                        wing,
-                        room,
-                        "keyword",
-                        Vec::new(),
-                        keyword_results,
-                    ))
-                } else {
-                    Ok(search_payload(
-                        query,
-                        limit,
-                        wing,
-                        room,
-                        "none",
-                        Vec::new(),
-                        Vec::new(),
-                    ))
-                }
+                searcher.hybrid_search(query, wing, room, limit).await?
             }
+            Ok(None) => Vec::new(),
             Err(err) if !keyword_results.is_empty() => {
                 tracing::warn!("hybrid search unavailable, falling back to keyword search: {err}");
-                Ok(search_payload(
-                    query,
-                    limit,
-                    wing,
-                    room,
-                    "keyword",
-                    Vec::new(),
-                    keyword_results,
-                ))
+                Vec::new()
             }
-            Err(err) => Ok(json!({
-                "query": query,
-                "limit": limit,
-                "wing": wing,
-                "room": room,
-                "strategy": "none",
-                "semantic_error": err.to_string(),
-                "results": [],
-            })),
-        }
+            Err(err) => {
+                return Ok(json!({
+                    "query": query,
+                    "limit": limit,
+                    "wing": wing,
+                    "room": room,
+                    "strategy": "none",
+                    "semantic_error": err.to_string(),
+                    "results": [],
+                }));
+            }
+        };
+        Ok(search_payload(
+            query,
+            limit,
+            wing,
+            room,
+            hybrid_results,
+            keyword_results,
+        ))
     }
 
     async fn tool_check_duplicate(
@@ -177,8 +161,8 @@ impl ServerState {
             }));
         }
 
-        let semantic_matches = match self.ensure_embedder().await {
-            Ok(embedder) => {
+        let semantic_matches = match self.embedder().await {
+            Ok(Some(embedder)) => {
                 let searcher = Searcher::new(self.db.clone(), embedder);
                 match searcher.find_duplicates(content, threshold, limit).await {
                     Ok(matches) => Ok(matches),
@@ -191,6 +175,7 @@ impl ServerState {
                     },
                 }
             }
+            Ok(None) => Ok(Vec::new()),
             Err(err) => Err(err),
         }
         .unwrap_or_else(|err| {
@@ -228,9 +213,8 @@ impl ServerState {
             }));
         }
 
-        let (embedding, mut embedding_error, embedding_profile) = match self.ensure_embedder().await
-        {
-            Ok(embedder) => {
+        let (embedding, mut embedding_error, embedding_profile) = match self.embedder().await {
+            Ok(Some(embedder)) => {
                 let profile = Some((
                     embedder.provider_name().to_string(),
                     embedder.model_name().to_string(),
@@ -240,6 +224,7 @@ impl ServerState {
                     Err(err) => (None, Some(err.to_string()), profile),
                 }
             }
+            Ok(None) => (None, None, None),
             Err(err) => (None, Some(err.to_string()), None),
         };
 
@@ -639,25 +624,24 @@ impl ServerState {
         Ok(taxonomy)
     }
 
-    async fn ensure_embedder(&self) -> Result<Arc<dyn Embedder>> {
-        if !self.embedder_loading_enabled {
-            anyhow::bail!("embedding disabled for this server state");
+    async fn embedder(&self) -> Result<Option<Arc<dyn Embedder>>> {
+        if self.mode == Mode::Plain {
+            return Ok(None);
         }
 
         let mut guard = self.embedder.lock().await;
         if let Some(ref embedder) = *guard {
-            return Ok(embedder.clone());
+            return Ok(Some(embedder.clone()));
         }
 
-        let embedder: Arc<dyn Embedder> =
-            Arc::new(LocalEmbedder::new().context("failed to load local embedding model")?);
+        let embedder = (self.load_embedder)()?;
         *guard = Some(embedder.clone());
-        Ok(embedder)
+        Ok(Some(embedder))
     }
 }
 
-pub(super) async fn run(db: AimemDb, db_path: PathBuf) -> Result<()> {
-    let state = ServerState::new(db, db_path, true);
+pub(super) async fn run(db: AimemDb, db_path: PathBuf, mode: Mode) -> Result<()> {
+    let state = ServerState::new(db, db_path, mode);
 
     let stdin = io::stdin();
     let mut lines = io::BufReader::new(stdin).lines();
@@ -852,7 +836,7 @@ fn tool_specs() -> Vec<Value> {
     vec![
         tool_spec(
             "aimem_status",
-            "AiMem overview — total drawers, wing and room counts.",
+            "AiMem overview — mode, total drawers, wing and room counts.",
             json!({ "type": "object", "properties": {} }),
         ),
         tool_spec(
@@ -882,7 +866,7 @@ fn tool_specs() -> Vec<Value> {
         ),
         tool_spec(
             "aimem_search",
-            "Search AiMem. Uses hybrid keyword + vector ranking when an embedder is available, otherwise falls back to keyword search.",
+            "Search AiMem by keyword in plain mode, or by keyword and vector in RAG mode. RAG falls back to keyword search if the model cannot load.",
             json!({
                 "type": "object",
                 "properties": {
@@ -896,12 +880,12 @@ fn tool_specs() -> Vec<Value> {
         ),
         tool_spec(
             "aimem_check_duplicate",
-            "Check whether content already exists in AiMem.",
+            "Check for exact duplicates in either mode and semantic duplicates in RAG mode.",
             json!({
                 "type": "object",
                 "properties": {
                     "content": { "type": "string", "description": "Content to check." },
-                    "threshold": { "type": "number", "description": "Semantic threshold (default 0.9)." },
+                    "threshold": { "type": "number", "description": "RAG semantic threshold (default 0.9); ignored in plain mode." },
                     "limit": { "type": "integer", "description": "Max matches to return (default 5)." }
                 },
                 "required": ["content"]
@@ -1067,20 +1051,27 @@ fn search_payload(
     limit: usize,
     wing: Option<&str>,
     room: Option<&str>,
-    strategy: &str,
     hybrid_results: Vec<HybridSearchResult>,
     keyword_results: Vec<Drawer>,
 ) -> Value {
-    let results = if !hybrid_results.is_empty() {
-        hybrid_results
-            .into_iter()
-            .map(hybrid_search_result_to_json)
-            .collect::<Vec<_>>()
+    let (strategy, results) = if !hybrid_results.is_empty() {
+        (
+            "hybrid",
+            hybrid_results
+                .into_iter()
+                .map(hybrid_search_result_to_json)
+                .collect::<Vec<_>>(),
+        )
+    } else if !keyword_results.is_empty() {
+        (
+            "keyword",
+            keyword_results
+                .into_iter()
+                .map(drawer_to_json)
+                .collect::<Vec<_>>(),
+        )
     } else {
-        keyword_results
-            .into_iter()
-            .map(drawer_to_json)
-            .collect::<Vec<_>>()
+        ("none", Vec::new())
     };
 
     json!({
@@ -1274,13 +1265,19 @@ mod tests {
         let db = AimemDb::memory()
             .await
             .expect("failed to open test database");
-        ServerState::new(db, PathBuf::from(":memory:"), false)
+        let mut state = ServerState::new(db, PathBuf::from(":memory:"), Mode::Plain);
+        state.load_embedder = || panic!("this test must not load an embedder");
+        state
     }
 
     async fn test_state_with_embedder(fail: bool) -> ServerState {
         let mut state = test_state().await;
-        state.embedder_loading_enabled = true;
-        *state.embedder.get_mut() = Some(Arc::new(TestEmbedder { fail }));
+        state.mode = Mode::Rag;
+        state.load_embedder = if fail {
+            || Ok(Arc::new(TestEmbedder { fail: true }))
+        } else {
+            || Ok(Arc::new(TestEmbedder { fail: false }))
+        };
         state
     }
 
@@ -1364,23 +1361,69 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn search_tool_returns_keyword_results() {
+    async fn plain_search_returns_scoped_keyword_hits_and_successful_misses() {
         let state = test_state().await;
-        seed_drawer(&state).await;
+        let id = seed_drawer(&state).await;
 
         let parsed = call_tool(
             &state,
             "aimem_search",
-            json!({ "query": "Turso", "wing": "demo_app", "limit": 5 }),
+            json!({ "query": "Turso", "wing": "demo_app", "room": "backend", "limit": 1 }),
         )
         .await;
 
         assert_eq!(parsed["strategy"], "keyword");
-        assert_eq!(
-            parsed["results"].as_array().expect("results array").len(),
-            1
-        );
+        assert_eq!(parsed["limit"], 1);
+        assert_eq!(parsed["results"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed["results"][0]["id"], id);
+        assert_eq!(parsed["results"][0]["wing"], "demo_app");
         assert_eq!(parsed["results"][0]["room"], "backend");
+        assert!(parsed.get("semantic_error").is_none());
+
+        for (query, wing, room) in [
+            ("zzzzzz", "demo_app", "backend"),
+            ("Turso", "other", "backend"),
+            ("Turso", "demo_app", "other"),
+        ] {
+            let miss = call_tool(
+                &state,
+                "aimem_search",
+                json!({ "query": query, "wing": wing, "room": room }),
+            )
+            .await;
+            assert_eq!(miss["strategy"], "none", "{query}/{wing}/{room}: {miss}");
+            assert_eq!(miss["results"], json!([]));
+            assert!(miss.get("semantic_error").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn rag_search_loads_embedder_lazily_and_finds_vector_hits() {
+        let mut state = test_state_with_embedder(false).await;
+        let drawer = Drawer::new("vector_hit", "demo_app", "backend", "Existing text", "test");
+        state
+            .db
+            .insert_drawer_with_profile(&drawer, Some(&[1.0, 0.0]), "test", "fixed")
+            .await
+            .unwrap();
+
+        let status = call_tool(&state, "aimem_status", json!({})).await;
+        assert_eq!(status["mode"], "rag");
+        assert!(state.embedder.lock().await.is_none());
+
+        for _ in 0..2 {
+            let parsed = call_tool(
+                &state,
+                "aimem_search",
+                json!({ "query": "zzzzzz", "wing": "demo_app", "room": "backend" }),
+            )
+            .await;
+            assert_eq!(parsed["strategy"], "hybrid");
+            assert_eq!(parsed["results"].as_array().unwrap().len(), 1);
+            assert_eq!(parsed["results"][0]["id"], drawer.id);
+            assert_eq!(parsed["results"][0]["semantic_similarity"], 1.0);
+            state.load_embedder = || panic!("the loaded embedder must be reused");
+        }
     }
 
     #[tokio::test]
@@ -1390,6 +1433,7 @@ mod tests {
 
         let parsed = call_tool(&state, "aimem_status", json!({})).await;
 
+        assert_eq!(parsed["mode"], "plain");
         assert_eq!(parsed["total_drawers"], 1);
         assert_eq!(parsed["wings"]["demo_app"], 1);
         assert_eq!(parsed["rooms"]["backend"], 1);
@@ -1421,24 +1465,60 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn add_drawer_writes_new_content() {
+    async fn plain_add_drawer_stores_text_and_preserves_the_embedding_profile() {
         let state = test_state().await;
-
-        let parsed = call_tool(
+        let drawer = Drawer::new("existing", "demo_app", "backend", "Existing text", "test");
+        state
+            .db
+            .insert_drawer_with_profile(&drawer, Some(&[1.0, 0.0]), "test", "fixed")
+            .await
+            .unwrap();
+        let content = "We chose Turso so the memory system stays local.";
+        let duplicates = call_tool(
             &state,
-            "aimem_add_drawer",
-            json!({
-                "wing": "demo_app",
-                "room": "decisions",
-                "content": "We chose Turso so the memory system stays local.",
-                "source_file": "DECISIONS.md",
-            }),
+            "aimem_check_duplicate",
+            json!({ "content": content }),
         )
         .await;
+        assert_eq!(duplicates["is_duplicate"], false);
+        assert_eq!(duplicates["exact_matches"], json!([]));
+        assert_eq!(duplicates["semantic_matches"], json!([]));
 
+        let arguments = json!({
+            "wing": "demo_app", "room": "decisions", "content": content, "source_file": "DECISIONS.md",
+        });
+        let parsed = call_tool(&state, "aimem_add_drawer", arguments.clone()).await;
         assert_eq!(parsed["added"], true);
         assert_eq!(parsed["duplicate"], false);
-        assert_eq!(state.db.drawer_count().await.expect("drawer count"), 1);
+        assert_eq!(parsed["embedding_stored"], false);
+        assert_eq!(parsed.get("embedding_error"), Some(&Value::Null));
+        assert_eq!(parsed["drawer"]["content"], content);
+
+        let conn = state.db.conn().unwrap();
+        let mut rows = conn
+            .query(
+                "SELECT embedding FROM drawers WHERE content = ?1",
+                [content],
+            )
+            .await
+            .unwrap();
+        let stored = rows.next().await.unwrap().expect("new drawer persisted");
+        assert!(matches!(stored.get_value(0).unwrap(), turso::Value::Null));
+        drop(rows);
+
+        let duplicate = call_tool(&state, "aimem_add_drawer", arguments).await;
+        assert_eq!(duplicate["added"], false);
+        assert_eq!(
+            duplicate["matches"]["exact_matches"][0]["id"],
+            parsed["drawer"]["id"]
+        );
+        let status = call_tool(&state, "aimem_status", json!({})).await;
+        assert_eq!(status["total_drawers"], 2);
+        assert_eq!(status["mode"], "plain");
+        assert_eq!(
+            status["embedding_profile"],
+            json!({ "provider": "test", "model": "fixed", "dimension": 2 })
+        );
     }
 
     #[tokio::test]
@@ -1657,8 +1737,9 @@ mod tests {
         assert!(content.contains("test_commands:\n  - cargo test"));
     }
     #[tokio::test]
-    async fn codex_record_and_search_experience() {
-        let state = test_state().await;
+    async fn rag_mode_keeps_codex_record_and_search_keyword_only() {
+        let mut state = test_state().await;
+        state.mode = Mode::Rag;
 
         let recorded = call_tool(
             &state,

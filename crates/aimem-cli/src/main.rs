@@ -9,7 +9,7 @@ use aimem_core::{
     layers::{l0_render, l1_generate},
 };
 use anyhow::{Context, Result};
-use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use tracing_subscriber::EnvFilter;
 
 mod mcp;
@@ -40,9 +40,17 @@ struct Cli {
     )]
     verbose: u8,
 
-    /// Start the MCP server over stdio.
+    /// Start the MCP server over stdio (plain mode by default).
     #[arg(long, required = true)]
     mcp: bool,
+
+    /// Use keyword search and text-only writes in MCP.
+    #[arg(long, requires = "mcp", conflicts_with = "rag")]
+    plain: bool,
+
+    /// Enable model-backed hybrid search and embeddings in MCP.
+    #[arg(long, requires = "mcp")]
+    rag: bool,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -150,15 +158,26 @@ async fn run() -> Result<()> {
         db_path,
         verbose,
         mcp,
+        plain,
+        rag,
         command,
     } = Cli::parse();
 
     if mcp && command.is_some() {
-        use clap::{CommandFactory, error::ErrorKind};
         Cli::command()
             .error(
                 ErrorKind::ArgumentConflict,
                 "--mcp cannot be combined with a subcommand",
+            )
+            .exit();
+    }
+    // Clap skips `requires` checks when a subcommand is present.
+    if !mcp && (plain || rag) {
+        let flag = if plain { "--plain" } else { "--rag" };
+        Cli::command()
+            .error(
+                ErrorKind::MissingRequiredArgument,
+                format!("{flag} requires --mcp"),
             )
             .exit();
     }
@@ -171,7 +190,14 @@ async fn run() -> Result<()> {
         Some(Command::Search(args)) => cmd_search(runtime, args).await,
         Some(Command::WakeUp(args)) => cmd_wake_up(runtime, args).await,
         Some(Command::Status) => cmd_status(runtime).await,
-        None => mcp::run(runtime.db, runtime.cfg.db_path).await,
+        None => {
+            let mode = if rag {
+                mcp::Mode::Rag
+            } else {
+                mcp::Mode::Plain
+            };
+            mcp::run(runtime.db, runtime.cfg.db_path, mode).await
+        }
     }
 }
 
@@ -530,6 +556,20 @@ fn render_drawer_block(index: usize, drawer: &Drawer, suffix: Option<String>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_mcp_mode_flags() {
+        for (flag, plain, rag) in [
+            (None, false, false),
+            (Some("--plain"), true, false),
+            (Some("--rag"), false, true),
+        ] {
+            let cli = Cli::try_parse_from(["aimem", "--mcp"].into_iter().chain(flag)).unwrap();
+            assert!(cli.mcp);
+            assert_eq!((cli.plain, cli.rag), (plain, rag));
+            assert!(cli.command.is_none());
+        }
+    }
 
     #[test]
     fn parses_search_command() {

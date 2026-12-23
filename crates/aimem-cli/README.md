@@ -28,7 +28,9 @@ Search combines keyword and vector matches when the embedding model is available
 
 ## Connect an MCP client
 
-Run `aimem --mcp` for stdio. If your client used `aimem-mcp`, replace its command and add the argument shown below.
+**MCP migration: `aimem --mcp` now defaults to plain mode. To keep the previous hybrid search (keywords + local vectors), run `aimem --mcp --rag`.** These mode settings apply to builds from this source, not the published 0.5.2 release.
+
+Run `aimem --mcp --plain` to select plain mode explicitly. For an MCP client, use this stdio server entry to start in the default plain mode. If your client still launches `aimem-mcp`, replace it with `aimem` as shown.
 
 ```json
 {
@@ -37,7 +39,11 @@ Run `aimem --mcp` for stdio. If your client used `aimem-mcp`, replace its comman
 }
 ```
 
-CLI and MCP use the same database, `~/.aimem/aimem.db` by default. Set `AIMEM_DB_PATH` or pass `--db-path /path/to/aimem.db` to use a different file. [Full MCP configuration and tool list](https://github.com/v1cc0/aimem/blob/v0.5.2/README.md#mcp)
+To select plain mode explicitly, set `"args": ["--mcp", "--plain"]`. To switch to RAG, set `"args": ["--mcp", "--rag"]`.
+
+Plain mode uses keyword search and checks for exact text duplicates. It does not download or load an embedding model, run inference, or create new vectors. Both modes use the same local palace database and keep existing vectors. RAG mode may download the local model on first use. Records added in plain mode remain keyword-searchable in RAG mode, but switching modes does not generate vectors for them. Standalone `aimem mine` and `aimem search` are unchanged.
+
+CLI and MCP use the same database, `~/.aimem/aimem.db` by default. Set `AIMEM_DB_PATH` or pass `--db-path /path/to/aimem.db` to use a different file. [MCP tool list (0.5.2)](https://github.com/v1cc0/aimem/blob/v0.5.2/README.md#mcp)
 
 ## Upgrade
 

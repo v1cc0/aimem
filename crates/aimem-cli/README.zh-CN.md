@@ -28,7 +28,9 @@ aimem wake-up
 
 ## 连接 MCP 客户端
 
-运行 `aimem --mcp` 启动服务。如果客户端原来使用 `aimem-mcp`，请按以下示例更新命令和参数。
+**MCP 迁移提示：`aimem --mcp` 现在默认使用 plain 模式。要保留原有的关键词与本地向量混合搜索，请运行 `aimem --mcp --rag`。** 这些模式设置适用于从当前源码构建的版本，不适用于已发布的 0.5.2。
+
+要显式指定 plain 模式，运行 `aimem --mcp --plain`。客户端可以用以下条目通过标准输入输出启动服务，使用默认的 plain 模式。如果客户端仍在启动 `aimem-mcp`，请按示例将命令改为 `aimem`。
 
 ```json
 {
@@ -37,7 +39,11 @@ aimem wake-up
 }
 ```
 
-命令行和 MCP 服务共用数据库，默认路径是 `~/.aimem/aimem.db`。可通过 `AIMEM_DB_PATH` 或 `--db-path /path/to/aimem.db` 指定其他文件。[完整 MCP 配置和工具列表](https://github.com/v1cc0/aimem/blob/v0.5.2/README.zh-CN.md#mcp)
+要显式指定 plain 模式，将 `"args"` 设为 `["--mcp", "--plain"]`；要切换到 RAG 模式，则设为 `["--mcp", "--rag"]`。
+
+plain 模式使用关键词搜索，只检查文本完全相同的重复项。它不会下载或加载向量模型，也不会运行推理或生成新向量。两种模式共用同一个本地记忆宫殿数据库，已有向量会保留。首次使用 RAG 模式时，可能需要下载本地模型。在 plain 模式下新增的记录仍可在 RAG 模式下通过关键词找到，切换模式不会自动为这些记录生成向量。单独运行 `aimem mine` 或 `aimem search` 的行为不变。
+
+命令行和 MCP 服务共用数据库，默认路径是 `~/.aimem/aimem.db`。可通过 `AIMEM_DB_PATH` 或 `--db-path /path/to/aimem.db` 指定其他文件。[MCP 工具列表（0.5.2）](https://github.com/v1cc0/aimem/blob/v0.5.2/README.zh-CN.md#mcp)
 
 ## 升级
 
