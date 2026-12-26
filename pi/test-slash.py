@@ -28,10 +28,11 @@ def check(root: Path, pi: str, aimem: str) -> None:
     for repo in (original, linked, occupied):
         subprocess.run(["git", "init", "-q", str(repo)], env=env, check=True)
 
-    def mcp(name, **arguments):
+    def mcp(name, codes_db=None, **arguments):
         request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                    "params": {"name": name, "arguments": arguments}}
-        result = subprocess.run([aimem, "--mcp", "--plain"], env=env, text=True,
+        flags = ["--codes", "--db-path", str(codes_db)] if codes_db else []
+        result = subprocess.run([aimem, "--mcp", "--plain", *flags], env=env, text=True,
                                 input=json.dumps(request) + "\n", capture_output=True, check=True, timeout=20)
         return json.loads(json.loads(result.stdout)["result"]["content"][0]["text"])
 
@@ -49,10 +50,16 @@ def check(root: Path, pi: str, aimem: str) -> None:
         assert mcp("aimem_add_drawer", wing=wing, room="experience", content=f"Isolated regression card {i}",
                    source_file=str(repo.resolve()), added_by="aimem-pi")["added"] is True
 
-    def run(repo, commands, confirm=False, database=db, pick=None, attached=None):
+    def run(repo, commands, confirm=False, database=db, pick=None, attached=None, codes_db=None, profile=agent):
         args = [pi, "--offline", "--mode", "rpc", "--no-session", "--no-approve",
-                "--agent-dir", str(agent)]
-        run_env = dict(env, AIMEM_DB_PATH=str(database))
+                "--agent-dir", str(profile)]
+        run_env = dict(env)
+        if database is None:
+            del run_env["AIMEM_DB_PATH"]
+        else:
+            run_env["AIMEM_DB_PATH"] = str(database)
+        if codes_db:
+            run_env["AIMEM_CODES_DB_PATH"] = str(codes_db)
         with subprocess.Popen(args, cwd=repo, env=run_env, text=True, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE) as proc:
             events = queue.Queue()
@@ -78,7 +85,8 @@ def check(root: Path, pi: str, aimem: str) -> None:
                             reply = {"type": "extension_ui_response", "id": event["id"]}
                             if command == "/aimem mode fastforward":
                                 assert event["method"] == "confirm", event
-                                assert str(db) in event["message"] and str(repo) in event["message"], event
+                                approved_db = codes_db or (home / ".aimem" / "aimem-codes.db" if database is None else database)
+                                assert str(approved_db) in event["message"] and str(repo) in event["message"], event
                                 reply["confirmed"] = confirm
                             else:
                                 assert command.startswith("/aimem inspect") and pick is not None, event
@@ -215,11 +223,68 @@ def check(root: Path, pi: str, aimem: str) -> None:
     assert kind == "error" and "not enabled" in disabled, disabled
     assert mcp("aimem_status")["total_drawers"] == 5
 
+    codes_db = home / ".aimem" / "aimem-codes.db"
+    ((kind, portable),) = run(original, ["/aimem status"], database=None)
+    assert kind == "info" and f"Database: {codes_db}" in portable, portable
+    assert "Database kind: aimem-codes" in portable and "Current project records: 0" in portable, portable
+    portable_id = next(line.split(": ", 1)[1] for line in portable.splitlines() if line.startswith("Project UUID:"))
+    portable_wing = "pi_" + portable_id.replace("-", "")
+    portable_card = "Use portable regression fixture as historical evidence."
+    assert mcp("aimem_add_drawer", codes_db=codes_db, wing=portable_wing, room="experience",
+               content=portable_card, source_file=f"aimem-project:{portable_id}", added_by="aimem-pi")["added"]
+
+    def transfer(*args):
+        return subprocess.check_output([aimem, "codes", *args], env=env, text=True, timeout=20)
+
+    merged = root / "merged.db"
+    transfer("merge", "--output", str(merged), str(codes_db), str(codes_db))
+    assert transfer("projects", "--input", str(merged)).strip() == f"{portable_id}\t1"
+    imported = root / "imported.db"
+    transfer("split", "--input", str(merged), "--project", portable_id, "--output", str(imported))
+    for exported in (merged, imported):
+        assert not Path(f"{exported}-wal").exists()
+
+    # A different checkout and Pi profile on a different machine can explicitly bind the same UUID.
+    fresh_agent = root / "other-agent"
+    (fresh_agent / "extensions").mkdir(parents=True)
+    (fresh_agent / "extensions" / EXTENSION.name).symlink_to(EXTENSION)
+    (before, bound, after) = run(linked, ["/aimem status", f"/aimem project bind {portable_id}", "/aimem status"],
+                                codes_db=imported, profile=fresh_agent)
+    assert "Current project records: 0" in before[1] and portable_id not in before[1], before
+    assert bound[0] == after[0] == "info" and portable_id in after[1], (bound, after)
+    assert "Current project records: 1" in after[1], after
+    scoped = []
+
+    def select_portable(event):
+        if event["method"] == "select":
+            assert len(event["options"]) == 1, event
+            return {"value": event["options"][0]}
+        assert event["method"] == "confirm", event
+        return {"confirmed": True}
+
+    run(linked, ["/aimem inspect portable regression"], pick=select_portable, attached=scoped,
+        codes_db=imported, profile=fresh_agent)
+    assert len(scoped) == 1 and portable_card in scoped[0]["content"], scoped
+    ((enabled_kind, _),) = run(original, ["/aimem mode fastforward"], database=None, confirm=True)
+    assert enabled_kind == "info"
+    (original / "app.py").write_text("# Portable patch fixture\n")
+    sha = commit("Portable fastforward fixture")
+    run(original, ["/aimem sync"], database=None)
+    settings = json.loads(settings_path.read_text())
+    settings[str(original)]["capture"]["head"] = git("rev-parse", "HEAD^")
+    settings_path.write_text(json.dumps(settings))
+    ((kind, retry),) = run(original, ["/aimem sync"], database=None)
+    assert kind == "info" and "0 new commit record(s)" in retry, retry
+    assert json.loads(settings_path.read_text())[str(original)]["capture"]["head"] == sha
+    output = mcp("aimem_search", codes_db=codes_db, query=sha, wing=portable_wing, room="commits")
+    assert len(output["results"]) == 1 and f"Commit: {sha}" in output["results"][0]["content"], output
+    assert mcp("aimem_status")["total_drawers"] == 5  # Legacy database remains separate.
+
 
 if __name__ == "__main__":
     pi = shutil.which("pi")
-    aimem = shutil.which("aimem")
+    aimem = shutil.which(os.environ.get("AIMEM_BIN") or "aimem")
     assert pi and aimem, "Put pi and aimem on PATH first."
     with tempfile.TemporaryDirectory() as directory:
         check(Path(directory).resolve(), pi, aimem)
-    print("Pi RPC: project binding, no-model dispatch, fastforward, and confirmed inspect attachment passed")
+    print("Pi RPC: project binding, no-model dispatch, fastforward, inspect, and portable Codes routing passed")

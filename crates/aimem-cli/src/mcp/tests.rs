@@ -43,7 +43,7 @@ async fn test_state() -> ServerState {
     let db = AimemDb::memory()
         .await
         .expect("failed to open test database");
-    let mut state = ServerState::new(db, PathBuf::from(":memory:"), Mode::Plain);
+    let mut state = ServerState::new(db, PathBuf::from(":memory:"), Mode::Plain, false);
     state.load_embedder = || panic!("this test must not load an embedder");
     state
 }

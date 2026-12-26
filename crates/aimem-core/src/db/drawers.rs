@@ -169,6 +169,26 @@ impl AimemDb {
         Ok(drawers)
     }
 
+    pub async fn find_drawers_by_exact_content_in_scope(
+        &self,
+        content: &str,
+        source_file: &str,
+        room: &str,
+        limit: usize,
+    ) -> DbResult<Vec<Drawer>> {
+        let conn = self.read_conn()?;
+        let mut rows = conn.query(
+            "SELECT id, wing, room, content, parts, source_file, chunk_index, added_by, filed_at \
+             FROM drawers WHERE content = ?1 AND source_file = ?2 AND room = ?3 ORDER BY filed_at DESC LIMIT ?4",
+            turso::params![content, source_file, room, limit as i64],
+        ).await?;
+        let mut drawers = Vec::new();
+        while let Some(row) = rows.next().await? {
+            drawers.push(row_to_drawer(&row)?);
+        }
+        Ok(drawers)
+    }
+
     /// Total drawer count.
     pub async fn drawer_count(&self) -> DbResult<i64> {
         let conn = self.read_conn()?;

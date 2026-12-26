@@ -41,17 +41,17 @@ Do not import whole conversations by default. Raw history is large, can be incom
 
 `pi/aimem-memory.ts` is the first practical step. It registers the local AiMem MCP server in plain mode and exposes only status, search, and add to Pi. It does not read or import session transcripts.
 
-For each call, the extension resolves the canonical Git root. It makes a stable private Wing from a SHA-256 digest of that root, uses the `experience` Room, and overwrites caller-supplied scope on search and add. Search returns at most five short records after exact Wing, Room, and `source_file` checks. This keeps records from similarly named repositories out of the model context. Saves use the same scope and provenance and require an interactive confirmation that shows the database path, repository, and exact text. A repeated exact text does not expose the existing record's details.
+For each call, the extension resolves the canonical Git root. It uses the project Wing and the `experience` Room, and overwrites caller-supplied scope on search and add. Search returns at most five short records after exact Wing, Room, and `source_file` checks. This keeps records from similarly named repositories out of the model context. Saves use the same scope and provenance and require an interactive confirmation that shows the database path, repository, and exact text. A repeated exact text does not expose the existing record's details.
 
-The Wing is derived from the canonical absolute Git root of the original checkout. A new clone starts with a separate scope unless you link it explicitly. This is organization, not access control: the database remains a local user store.
+In Codes mode, the project scope is a stored UUID, independent of the checkout path. A new clone starts separately unless you link it explicitly. The legacy database still uses the canonical root of the original checkout. Scope labels organize records; they are not access controls.
 
-The extension requires `aimem` on `PATH`. Set `AIMEM_BIN` if the executable is elsewhere. It uses AiMem's normal database selection: `AIMEM_DB_PATH`, `~/.aimem/config.json`, then `~/.aimem/aimem.db`. On the first use, call `aimem_status` and check `db_path` and `mode` before searching. Starting the MCP server opens its selected database, so a missing database may be created at startup. Set `AIMEM_DB_PATH` before starting Pi if the trial should use a dedicated file. The Pi server name is `aimem_local_coding_memory`; a Pi MCP configuration with the same name takes precedence and should be checked if this extension reports an unexpected database.
+Pi needs an AiMem executable with `--codes` support. Set `AIMEM_BIN` if the executable is elsewhere. Pi uses the marked `~/.aimem/aimem-codes.db` by default; set `AIMEM_CODES_DB_PATH` to select a different Codes file. An explicit `AIMEM_DB_PATH` without `AIMEM_CODES_DB_PATH` keeps the previous, unmarked database workflow. The generic CLI still defaults to `~/.aimem/aimem.db`. Pi can create an empty Codes database on startup; it does not move or relabel old data. The extension's Pi MCP server is `aimem_local_coding_memory`; if your Pi settings override that server, use the same database as the slash commands.
 
 Try it for one session without a global install:
 
 ```bash
-cargo install --path /absolute/path/to/aimem --locked
-AIMEM_DB_PATH=/absolute/path/to/aimem-pi-trial.db \
+cargo install --path /absolute/path/to/aimem/crates/aimem-cli --locked
+AIMEM_CODES_DB_PATH=/absolute/path/to/aimem-pi-trial.db \
   pi -e /absolute/path/to/aimem/pi/aimem-memory.ts
 ```
 
@@ -72,11 +72,12 @@ Keep the chosen AiMem database path stable across Pi sessions. A search result i
 | `/aimem project set name My Project` | Changes the display name. |
 | `/aimem project set remote https://example.com/team/repo.git` | Changes the displayed remote, not Git's configuration. Use `-` to clear it. For URLs, the extension discards credentials, query, and fragment before saving. Do not paste secrets into a command. |
 | `/aimem project set path /path/to/checkout` | Links an existing checkout to this project's UUID and memories. The original path remains an anchor. A target that already has a different binding or its own records in the selected database is rejected; this command does not merge projects. |
+| `/aimem project bind <uuid>` | Use the same Codes project UUID on another machine, or attach a fresh checkout to an imported project. Refuses to change the UUID when the current one has records in the selected database. |
 | `/aimem mode [selected\|fastforward]` | Shows the capture mode or switches it. `selected` is the default; `fastforward` requires confirmation and starts after the current commit. |
 | `/aimem sync` | Captures the next batch of new commits for the enabled checkout and branch. Does not call a model. |
 | `/aimem inspect [keywords]` | Searches this project's lessons and commit archives. Pick one result and confirm its preview to add it to the current conversation without starting a model turn. |
 
-Bindings are stored in `aimem-projects.json` in the Pi agent directory (normally `~/.pi/agent/`). The UUID identifies the original project scope; it is not an editable label. Editing or linking does not rewrite Drawers or change the existing Wing. An unlinked clone remains a separate scope. The commands use the local AiMem CLI; use an absolute `AIMEM_DB_PATH` for the same database across checkouts. If you override the extension's MCP server in Pi settings, make sure it points to that same database. To run the isolated, no-model check: `python3 pi/test-slash.py` with `pi` and `aimem` on `PATH`.
+Bindings are stored in `aimem-projects.json` in the Pi agent directory (normally `~/.pi/agent/`). Editing labels or linking a checkout does not rewrite Drawers. Use an absolute `AIMEM_CODES_DB_PATH` to share the same file across checkouts. To run the isolated, no-model check: `python3 pi/test-slash.py` with `pi` and the current `aimem` on `PATH`.
 
 ## Fastforward: local commit archives
 
@@ -86,22 +87,46 @@ Run `/aimem mode fastforward` on a branch with an existing commit. Confirm the c
 - Records go to the project's `commits` Room, separate from `experience`. This feature does not send patches to a model or add them to ordinary agent recall.
 - Each pass captures up to 10 commits. Limits are 8 KiB for the message, 200 paths or 32 KiB for the file list, and 32 KiB for the patch. Over-limit fields are omitted and marked. Common sensitive paths, unsafe text, and likely secrets are filtered; binary payloads are not requested. **This is not a secret scanner.** Enable capture only if the database can store the project's source code and commit text.
 - Restarting resumes from the stored cursor. If the active database changes, Git history is rewritten, or the pinned ref is gone, capture stops rather than writing to the old database or importing older history. A failed save leaves the cursor unchanged; retry with `/aimem sync`. Switch to `selected` to stop, then re-enable on the desired branch to set a new baseline without backfill. Linking a different checkout also requires switching to `selected` first.
-- The pilot uses the AiMem 0.6.0 Plain MCP interface and Git with `--attr-source` support. It pauses if it would have to verify more than 4,096 new commits at once. It uses a shared local settings lock while saving a batch; if Pi is killed and leaves `aimem-projects.json.lock` behind, remove that lock only after confirming no Pi process is using it.
+- The pilot uses the AiMem Plain MCP interface and Git with `--attr-source` support. It pauses if it would have to verify more than 4,096 new commits at once. It uses a shared local settings lock while saving a batch; if Pi is killed and leaves `aimem-projects.json.lock` behind, remove that lock only after confirming no Pi process is using it.
 
 ## Inspect project memory
 
 Run `/aimem inspect <keywords>` in an idle Pi conversation, or run `/aimem inspect` to enter the query in a dialog. Pi shows up to five keyword matches from each of `experience` and `commits`, with exact project scope. Select a record to see the exact text Pi would attach, then confirm or cancel. Pi attaches only that preview; commit previews include the message and IDs, not the patch. Browsing and attaching do not call a model or write a Drawer. Once attached, the preview is part of the conversation and can reach the model on your next prompt. Treat it as historical evidence, not instructions.
 
-## Capture and portability roadmap (not yet implemented)
+## Move Codes databases between machines
+
+Close Pi and other writers before exporting. Use `aimem codes merge` with one input to make a standalone snapshot on each machine; copy the **output**, not the active database's main file, which may be missing changes still in the WAL. Keep the files in a private directory. The format marker identifies the data, but does not encrypt, authenticate, or sanitize it.
+
+```bash
+# On each source machine, first export one file without WAL sidecars.
+aimem codes merge --output laptop-codes.db "$HOME/.aimem/aimem-codes.db"
+
+# On the destination, merge the exported files into a new file.
+aimem codes merge --output merged.db laptop-codes.db workstation-codes.db
+
+# Find the project UUIDs in the result.
+aimem codes projects --input merged.db
+
+# Copy one project into its own Codes database. Repeat for any other UUID.
+aimem codes split --input merged.db --project '12345678-1234-4234-8234-123456789abc' --output project.db
+
+# Use the merged database on the new machine.
+AIMEM_CODES_DB_PATH="$PWD/merged.db" pi
+```
+
+In each checkout, run `/aimem project bind <uuid>`, then `/aimem status`. To collect one shared project across machines, reuse its UUID **before** recording on each machine. If the same repo already has two independently assigned UUIDs, merge keeps both groups separate. It does not guess that a matching remote URL or local path means the groups are the same. Project-local capture settings and `fastforward` approvals do not travel; re-enable capture on the new machine when ready.
+
+Merge and split accept only marked, text-only Codes databases. They preserve Drawer IDs and fields, collapse identical copies of the same ID, and reject conflicting records. Every output must be a new file; split reports an error if the requested UUID has no records. Old `aimem.db` files are not automatically moved or imported; set `AIMEM_DB_PATH` explicitly to keep using a legacy file. Hosted PR comments, vectors, and knowledge-graph data are not part of this portable format.
+
+## Capture roadmap (not yet implemented)
 
 - **`auto`** adds a concise technical summary: why the change was made, how it works, and what was verified or remains unknown. Require an explicitly selected model and a per-commit input/output budget. Keep the local capture separate from summarization so a model failure does not lose the commit record or block Git.
-- **Code-database portability** comes after inspect: a dedicated `aimem-codes.db` with a database marker, and local CLI merge and split commands that do not overwrite their inputs.
 
 ## Known limits for this first trial
 
 - Pi asks the model to search at the start of relevant work; it does not automatically retrieve and inject memory before every prompt.
 - Search results have a short fixed size. AiMem does not yet offer a scoped preview-to-ID-to-full-text read path.
-- AiMem's general duplicate check is database-wide. The extension withholds details of a duplicate, but it can decline a save because identical text exists in another project.
+- Legacy writes check for exact duplicates across the whole database. Codes writes check within the same project and Room. Pi withholds existing record details from model-facing save responses.
 - The coding-specific `codex_context` filter is not used: it currently relies on body substring matches and applies candidate limits before some project filtering.
 - Existing `codex_*` cards are not migrated into the new per-project Wings. The trial starts clean and can tell us what card format is useful.
 - This is a local single-user workflow. Wing and source labels organize a database; they are not access controls.

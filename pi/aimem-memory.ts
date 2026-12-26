@@ -7,16 +7,30 @@ import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent"
 import { captureCommits, isCapture, startCapture, type Capture } from "./fastforward.ts";
 import { inspect } from "./inspect.ts";
 
-type ProjectLink = { name: string; remote: string; localPath: string; capture?: Capture };
+type ProjectLink = { name: string; remote: string; localPath: string; capture?: Capture; portableId?: string };
 type ProjectLinks = Record<string, ProjectLink>;
-type ProjectScope = ProjectLink & { root: string; source: string; wing: string; uuid: string };
+type ProjectScope = ProjectLink & { root: string; anchor: string; source: string; wing: string; uuid: string };
 
 const SERVER = "aimem_local_coding_memory";
 const PREFIX = "mcp__aimem_local_coding_memory__";
 const ROOM = "experience";
 const MAX_RESULTS = 5;
 const MAX_CARD_LENGTH = 1200;
-const PROJECT_USAGE = "Usage: /aimem project set <name|remote|path> <value>";
+const PROJECT_USAGE = "Usage: /aimem project set <name|remote|path> <value> | /aimem project bind <uuid>";
+const PROJECT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+function usingCodes(): boolean {
+  return !!process.env.AIMEM_CODES_DB_PATH || !process.env.AIMEM_DB_PATH;
+}
+
+function codesArgs(): string[] {
+  const db = process.env.AIMEM_CODES_DB_PATH;
+  return usingCodes() ? ["--codes", ...(db ? ["--db-path", db] : [])] : [];
+}
+
+function portableWing(uuid: string): string {
+  return `pi_${uuid.replaceAll("-", "")}`;
+}
 
 function projectWing(source: string): string {
   return `pi_${createHash("sha256").update(source).digest("hex").slice(0, 20)}`;
@@ -56,6 +70,7 @@ async function readProjectLinks(path: string): Promise<ProjectLinks> {
         Object.entries(parsed).some(([source, link]) => !isAbsolute(source) || !link ||
           typeof link.name !== "string" || !link.name || typeof link.remote !== "string" ||
           typeof link.localPath !== "string" || !isAbsolute(link.localPath) ||
+          (link.portableId !== undefined && (typeof link.portableId !== "string" || !PROJECT_ID.test(link.portableId))) ||
           (link.capture !== undefined && (!isCapture(link.capture) ||
             (link.capture.root !== source && link.capture.root !== link.localPath))))) {
       throw new Error("invalid project bindings");
@@ -85,14 +100,26 @@ async function projectScope(pi: ExtensionAPI, cwd: string, path: string): Promis
   const root = await gitRoot(pi, cwd);
   if (!root) return undefined;
   const links = await readProjectLinks(path);
-  const source = projectSource(root, links);
-  let link = links[source];
+  const anchor = projectSource(root, links);
+  let link = links[anchor];
   if (!link) {
     const remote = await pi.exec("git", ["remote", "get-url", "origin"], { cwd: root, timeout: 5000 });
     link = { name: basename(root), remote: remote.code === 0 ? safeRemote(remote.stdout.trim()) : "", localPath: root };
   }
-  // Keep the original Wing and source label so bindings do not orphan earlier cards.
-  return { ...link, source, root, wing: projectWing(source), uuid: projectUuid(source) };
+  const legacy = { ...link, anchor, root, source: anchor, wing: projectWing(anchor), uuid: projectUuid(anchor) };
+  if (!usingCodes()) return legacy;
+  let uuid = link.portableId;
+  if (!uuid) {
+    await updateProjectLink(path, legacy, (current) => {
+      if (current.portableId) {
+        uuid = current.portableId;
+        return false;
+      }
+      uuid = current.portableId = randomUUID();
+    });
+  }
+  if (!uuid) throw new Error("AiMem could not assign a portable project ID.");
+  return { ...legacy, portableId: uuid, uuid, source: `aimem-project:${uuid}`, wing: portableWing(uuid) };
 }
 
 async function updateProjectLink(
@@ -109,10 +136,10 @@ async function updateProjectLink(
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     const links = await readProjectLinks(path);
-    if (projectSource(scope.root, links) !== scope.source) throw new Error("Project binding changed; try again.");
-    const link = links[scope.source] ?? { name: scope.name, remote: scope.remote, localPath: scope.localPath };
+    if (projectSource(scope.root, links) !== scope.anchor) throw new Error("Project binding changed; try again.");
+    const link = links[scope.anchor] ?? { name: scope.name, remote: scope.remote, localPath: scope.localPath };
     if (await change(link, links) === false) return;
-    links[scope.source] = link;
+    links[scope.anchor] = link;
     await writeFile(temporary, `${JSON.stringify(links, null, 2)}\n`, { mode: 0o600, flag: "wx" });
     await rename(temporary, path);
   } finally {
@@ -126,7 +153,7 @@ function saveProjectLink(path: string, scope: ProjectScope, field: string, value
     if (field === "path") {
       if (link.capture) throw new Error("Switch to selected before changing the linked checkout.");
       const other = projectSource(value, links);
-      if (other !== scope.source && (other !== value || links[other])) {
+      if (other !== scope.anchor && (other !== value || links[other])) {
         throw new Error("That checkout is already bound to another project.");
       }
       link.localPath = value;
@@ -149,10 +176,11 @@ async function syncCapture(pi: ExtensionAPI, settingsPath: string, scope: Projec
   await updateProjectLink(settingsPath, scope, async (link) => {
     const capture = link.capture;
     if (!capture || capture.root !== scope.root) throw new Error("Fastforward is not enabled in this checkout.");
+    if (usingCodes() && link.portableId !== scope.portableId) throw new Error("Project binding changed; try again.");
     if (await captureDatabase(pi, cwd) !== capture.db) {
       throw new Error("The current AiMem database is not the one approved for fastforward.");
     }
-    const { head, recorded, more } = await captureCommits(aimemCommand(), capture, scope);
+    const { head, recorded, more } = await captureCommits(aimemCommand(), capture, scope, usingCodes());
     const changed = capture.head !== head;
     capture.head = head;
     notice = { changed, message: `AiMem: ${recorded} new commit record(s).${more ? " Run /aimem sync to continue." : ""}` };
@@ -162,13 +190,16 @@ async function syncCapture(pi: ExtensionAPI, settingsPath: string, scope: Projec
 }
 
 async function databaseStatus(pi: ExtensionAPI, cwd: string) {
-  const result = await pi.exec(aimemCommand(), ["status"], { cwd, timeout: 15000, maxBuffer: 256 * 1024 });
+  const result = await pi.exec(aimemCommand(), [...codesArgs(), "status"], {
+    cwd, timeout: 15000, maxBuffer: 256 * 1024,
+  });
   if (result.code !== 0 || result.killed || result.truncated) {
     throw new Error("Could not read AiMem status. Check the executable and database configuration.");
   }
 
   // shortcut: parse the 0.6 CLI status format until it offers a structured status command.
   const lines = result.stdout.split(/\r?\n/);
+  if (usingCodes() && !lines.includes("database kind: aimem-codes")) throw new Error("Expected a marked AiMem Codes database.");
   const database = lines.find((line) => line.startsWith("db: "))?.slice(4);
   const total = lines.find((line) => /^drawers: \d+$/.test(line))?.slice(9);
   if (!database || total === undefined) throw new Error("Unrecognized AiMem status output.");
@@ -197,7 +228,7 @@ async function captureDatabase(pi: ExtensionAPI, cwd: string): Promise<string> {
 
 async function aimemStatus(pi: ExtensionAPI, cwd: string, scope: ProjectScope | undefined): Promise<string> {
   const statusInfo = await databaseStatus(pi, cwd);
-  const status = [`Database: ${safeLabel(statusInfo.database)}`, `Total records: ${statusInfo.total}`];
+  const status = [`Database: ${safeLabel(statusInfo.database)}`, `Database kind: ${usingCodes() ? "aimem-codes" : "legacy"}`, `Total records: ${statusInfo.total}`];
   if (scope) {
     status.push(
       `Current project records: ${statusInfo.projectRecords(scope.wing)}`,
@@ -258,7 +289,7 @@ export default function aimemMemory(pi: ExtensionAPI) {
           const scope = await projectScope(pi, ctx.cwd, settingsPath);
           if (!scope) throw new Error("AiMem inspect requires a Git checkout.");
           await inspect(pi, ctx, {
-            command: aimemCommand(), cwd: scope.root, db: await captureDatabase(pi, ctx.cwd), operation: "AiMem inspect",
+            command: aimemCommand(), cwd: scope.root, db: await captureDatabase(pi, ctx.cwd), operation: "AiMem inspect", codes: usingCodes(),
           }, scope, command.slice("inspect".length).trim());
           return;
         }
@@ -290,6 +321,7 @@ export default function aimemMemory(pi: ExtensionAPI) {
               return;
             }
             await updateProjectLink(settingsPath, scope, (link) => {
+              if (usingCodes() && link.portableId !== scope.portableId) throw new Error("Project binding changed; try again.");
               if (link.capture) throw new Error("Capture mode changed; run /aimem mode.");
               link.capture = capture;
             });
@@ -303,6 +335,27 @@ export default function aimemMemory(pi: ExtensionAPI) {
         }
         if (command === "" || command === "status") {
           ctx.ui.notify(await aimemStatus(pi, ctx.cwd, await projectScope(pi, ctx.cwd, settingsPath)), "info");
+          return;
+        }
+        if (command.startsWith("project bind ")) {
+          if (!usingCodes()) throw new Error("Portable project binding requires AiMem Codes mode.");
+          const uuid = command.slice("project bind ".length).trim().toLowerCase();
+          if (!PROJECT_ID.test(uuid)) throw new Error("Supply an AiMem Codes project UUID.");
+          const scope = await projectScope(pi, ctx.cwd, settingsPath);
+          if (!scope) throw new Error("AiMem project bindings require a Git checkout.");
+          await updateProjectLink(settingsPath, scope, async (link, links) => {
+            if (link.portableId === uuid) return false;
+            if (link.capture) throw new Error("Switch to selected before changing the project UUID.");
+            if (link.portableId !== scope.portableId) throw new Error("Project binding changed; try again.");
+            if (Object.values(links).some((other) => other.portableId === uuid)) {
+              throw new Error("This UUID is already bound locally. Link the checkout from the existing project instead.");
+            }
+            if ((await databaseStatus(pi, ctx.cwd)).projectRecords(scope.wing) > 0) {
+              throw new Error("This checkout already has records under another UUID in this database. No records were moved.");
+            }
+            link.portableId = uuid;
+          });
+          ctx.ui.notify(`AiMem project bound to UUID: ${uuid}`, "info");
           return;
         }
         const edit = /^project set (name|remote|path) (.+)$/.exec(command);
@@ -319,7 +372,7 @@ export default function aimemMemory(pi: ExtensionAPI) {
           : field === "remote" ? (label === "-" ? "" : safeRemote(label)) : label;
         if (value === undefined) throw new Error("Choose an existing Git checkout for the linked path.");
         if (field === "remote" && !value && label !== "-") throw new Error("Invalid remote URL.");
-        if (field === "path" && value !== scope.source && value !== scope.localPath &&
+        if (!usingCodes() && field === "path" && value !== scope.anchor && value !== scope.localPath &&
             (await databaseStatus(pi, ctx.cwd)).projectRecords(projectWing(value)) > 0) {
           throw new Error("That checkout already has its own AiMem records. No records were merged.");
         }
@@ -333,7 +386,7 @@ export default function aimemMemory(pi: ExtensionAPI) {
 
   pi.registerMcpServer(SERVER, {
     command: aimemCommand(),
-    args: ["--mcp", "--plain"],
+    args: ["--mcp", "--plain", ...codesArgs()],
     exposure: "hidden",
     toolExposure: {
       aimem_status: "direct",
@@ -423,7 +476,8 @@ export default function aimemMemory(pi: ExtensionAPI) {
     if (event.toolName === `${PREFIX}aimem_status`) {
       const payload = textPayload(event.content);
       verifiedDbPath =
-        payload?.mode === "plain" && typeof payload.db_path === "string" && payload.db_path
+        payload?.mode === "plain" && (!usingCodes() || payload.db_kind === "aimem-codes") &&
+          typeof payload.db_path === "string" && payload.db_path
           ? payload.db_path
           : undefined;
       return;

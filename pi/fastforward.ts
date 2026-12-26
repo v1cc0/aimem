@@ -1,11 +1,10 @@
 import { realpath } from "node:fs/promises";
 import { devNull } from "node:os";
-import { callLocalTools, checkLocalDatabase, isAbsolutePath, isJsonObject, runBounded, utf8Text } from "./local-mcp.ts";
+import { callLocalTools, checkLocalDatabase, isAbsolutePath, isJsonObject as object, runBounded, utf8Text, type LocalMcpTarget } from "./local-mcp.ts";
 
 export type Capture = { root: string; ref: string; head: string; db: string };
 
 type Scope = { uuid: string; wing: string; source: string };
-type JsonObject = Record<string, unknown>;
 
 const ROOM = "commits";
 const ACTOR = "aimem-pi-fastforward";
@@ -19,10 +18,6 @@ const GIT_TIMEOUT = 5000;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--ignore-submodules=none"];
 const HISTORY_ERROR = "Fastforward cannot verify the cursor on the pinned branch's first-parent history. No commits were captured.";
-
-function object(value: unknown): value is JsonObject {
-  return isJsonObject(value);
-}
 
 function absolutePath(value: unknown): value is string {
   return isAbsolutePath(value);
@@ -131,16 +126,9 @@ async function commitRecord(root: string, sha: string, parents: string[], scope:
   return `Repository UUID: ${scope.uuid}\nCommit: ${sha}\nParents: ${parents.join(" ")}\n\nMessage:\n${message}\n\nChanged files:\n${files}\n\nFirst-parent patch:\n${patch}`;
 }
 
-async function mcp(command: string, capture: Capture, requests: { method: string; params?: JsonObject }[]): Promise<JsonObject[]> {
-  const verifyClient = requests.some((request) => request.method === "initialize") ? ACTOR : undefined;
-  const calls = verifyClient ? [] : requests.filter((request) => request.method === "tools/call")
-    .map((request) => request.params as { name: string; arguments: JsonObject });
-  return callLocalTools({ command, cwd: capture.root, db: capture.db, operation: "Fastforward" }, calls, verifyClient);
-}
-
-async function addRecord(command: string, capture: Capture, scope: Scope, content: string): Promise<boolean> {
+async function addRecord(target: LocalMcpTarget, scope: Scope, content: string): Promise<boolean> {
   const args = { wing: scope.wing, room: ROOM, source_file: scope.source, content, added_by: ACTOR };
-  const [payload] = await mcp(command, capture, [{ method: "tools/call", params: { name: "aimem_add_drawer", arguments: args } }]);
+  const [payload] = await callLocalTools(target, [{ name: "aimem_add_drawer", arguments: args }]);
   if (!payload) throw new Error("Fastforward received an invalid local AiMem tool response.");
   const matches = (drawer: unknown) => object(drawer) && typeof drawer.id === "string" && !!drawer.id &&
     Object.entries(args).every(([key, value]) => drawer[key] === value);
@@ -150,7 +138,7 @@ async function addRecord(command: string, capture: Capture, scope: Scope, conten
   throw new Error("Fastforward could not confirm an added drawer or an exact duplicate in the pinned project.");
 }
 
-export async function captureCommits(command: string, capture: Capture, scope: Scope):
+export async function captureCommits(command: string, capture: Capture, scope: Scope, codes: boolean):
 Promise<{ head: string; recorded: number; more: boolean }> {
   if (!isCapture(capture) || await checkoutRoot(capture.root) !== capture.root) throw new Error("Invalid fastforward capture settings.");
   const { root, ref, head } = capture;
@@ -174,11 +162,9 @@ Promise<{ head: string; recorded: number; more: boolean }> {
     previous = sha;
   }
 
-  await mcp(command, capture, [
-    { method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: ACTOR, version: "1" } } },
-    { method: "tools/call", params: { name: "aimem_status", arguments: {} } },
-  ]);
+  const destination = { command, cwd: root, db: capture.db, operation: "Fastforward", codes };
+  await callLocalTools(destination, [], ACTOR);
   let recorded = 0;
-  for (const content of records) if (await addRecord(command, capture, scope, content)) recorded++;
+  for (const content of records) if (await addRecord(destination, scope, content)) recorded++;
   return { head: previous, recorded, more: commits.length > batch.length };
 }

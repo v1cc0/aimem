@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use aimem_core::db::DbError;
 use aimem_core::search::SearchError;
 use aimem_core::{Drawer, HybridSearchResult, SearchResult, Searcher};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::Utc;
 use serde_json::{Value, json};
 
@@ -37,6 +37,7 @@ impl ServerState {
                 "dimension": embedding_profile.dimension,
             },
             "db_path": self.db_path.display().to_string(),
+            "db_kind": if self.codes { Some("aimem-codes") } else { None },
             "protocol": AIMEM_PROTOCOL,
             "aaak_dialect": AAAK_SPEC,
         }))
@@ -126,6 +127,12 @@ impl ServerState {
             }));
         }
 
+        if self.codes {
+            return Ok(
+                json!({"is_duplicate": false, "exact_matches": [], "semantic_matches": [], "threshold": threshold}),
+            );
+        }
+
         let semantic_matches = match self.embedder().await {
             Ok(Some(embedder)) => {
                 let searcher = Searcher::new(self.db.clone(), embedder);
@@ -164,7 +171,25 @@ impl ServerState {
         source_file: Option<&str>,
         added_by: Option<&str>,
     ) -> Result<Value> {
-        let duplicate_report = self.tool_check_duplicate(content, 0.9, 5).await?;
+        let duplicate_report = if self.codes {
+            let source = source_file.context("Codes writes require a Pi project source label")?;
+            let (_, expected_wing) = crate::codes::portable_source(source)
+                .context("Codes writes require a Pi portable source label")?;
+            if wing != expected_wing || !matches!(room, "experience" | "commits") {
+                anyhow::bail!("Codes writes require a matching portable Wing and Room");
+            }
+            let existing = self
+                .db
+                .find_drawers_by_exact_content_in_scope(content, source, room, 5)
+                .await?;
+            json!({
+                "is_duplicate": !existing.is_empty(),
+                "exact_matches": existing.into_iter().map(drawer_to_json).collect::<Vec<_>>(),
+                "semantic_matches": [],
+            })
+        } else {
+            self.tool_check_duplicate(content, 0.9, 5).await?
+        };
         let is_duplicate = duplicate_report
             .get("is_duplicate")
             .and_then(Value::as_bool)
@@ -178,19 +203,23 @@ impl ServerState {
             }));
         }
 
-        let (embedding, mut embedding_error, embedding_profile) = match self.embedder().await {
-            Ok(Some(embedder)) => {
-                let profile = Some((
-                    embedder.provider_name().to_string(),
-                    embedder.model_name().to_string(),
-                ));
-                match embedder.embed_one(content).await {
-                    Ok(embedding) => (Some(embedding), None::<String>, profile),
-                    Err(err) => (None, Some(err.to_string()), profile),
+        let (embedding, mut embedding_error, embedding_profile) = if self.codes {
+            (None, None, None)
+        } else {
+            match self.embedder().await {
+                Ok(Some(embedder)) => {
+                    let profile = Some((
+                        embedder.provider_name().to_string(),
+                        embedder.model_name().to_string(),
+                    ));
+                    match embedder.embed_one(content).await {
+                        Ok(embedding) => (Some(embedding), None::<String>, profile),
+                        Err(err) => (None, Some(err.to_string()), profile),
+                    }
                 }
+                Ok(None) => (None, None, None),
+                Err(err) => (None, Some(err.to_string()), None),
             }
-            Ok(None) => (None, None, None),
-            Err(err) => (None, Some(err.to_string()), None),
         };
 
         let filed_at = Utc::now().to_rfc3339();

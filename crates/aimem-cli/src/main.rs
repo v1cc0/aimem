@@ -8,10 +8,11 @@ use aimem_core::{
     convo::ConvoMiner,
     layers::{l0_render, l1_generate},
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use tracing_subscriber::EnvFilter;
 
+mod codes;
 mod mcp;
 
 #[derive(Debug, Parser)]
@@ -30,6 +31,13 @@ struct Cli {
         help = "Explicit path to the Turso DB file."
     )]
     db_path: Option<PathBuf>,
+
+    #[arg(
+        long,
+        global = true,
+        help = "Use the isolated portable Pi coding-memory database."
+    )]
+    codes: bool,
 
     #[arg(
         short,
@@ -67,6 +75,36 @@ enum Command {
     WakeUp(WakeUpArgs),
     /// Show AiMem overview.
     Status,
+    /// Transfer portable Pi coding memories between Codes databases.
+    Codes(CodesArgs),
+}
+
+#[derive(Debug, Args)]
+struct CodesArgs {
+    #[command(subcommand)]
+    command: CodesCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum CodesCommand {
+    Merge {
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(required = true)]
+        input: Vec<PathBuf>,
+    },
+    Split {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    Projects {
+        #[arg(long)]
+        input: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, ValueEnum)]
@@ -156,6 +194,7 @@ async fn main() {
 async fn run() -> Result<()> {
     let Cli {
         db_path,
+        codes: codes_mode,
         verbose,
         mcp,
         plain,
@@ -182,21 +221,50 @@ async fn run() -> Result<()> {
             .exit();
     }
 
+    if codes_mode && rag {
+        bail!("--codes cannot be combined with --rag");
+    }
+    let command = match command {
+        Some(Command::Codes(args)) => {
+            return match args.command {
+                CodesCommand::Merge { output, input } => {
+                    codes::transfer(&output, &input, None).await
+                }
+                CodesCommand::Split {
+                    input,
+                    project,
+                    output,
+                } => codes::transfer(&output, &[input], Some(&project)).await,
+                CodesCommand::Projects { input } => codes::projects(&input).await,
+            };
+        }
+        other => other,
+    };
+    if codes_mode
+        && matches!(
+            command,
+            Some(Command::Mine(_) | Command::Search(_) | Command::WakeUp(_))
+        )
+    {
+        bail!("--codes supports status and Plain MCP; use `aimem codes` to transfer records");
+    }
+
     init_tracing(verbose)?;
-    let runtime = load_runtime(db_path.as_deref()).await?;
+    let runtime = load_runtime(db_path.as_deref(), codes_mode).await?;
 
     match command {
         Some(Command::Mine(args)) => cmd_mine(runtime, args).await,
         Some(Command::Search(args)) => cmd_search(runtime, args).await,
         Some(Command::WakeUp(args)) => cmd_wake_up(runtime, args).await,
-        Some(Command::Status) => cmd_status(runtime).await,
+        Some(Command::Status) => cmd_status(runtime, codes_mode).await,
+        Some(Command::Codes(_)) => unreachable!("transfer handled before runtime setup"),
         None => {
             let mode = if rag {
                 mcp::Mode::Rag
             } else {
                 mcp::Mode::Plain
             };
-            mcp::run(runtime.db, runtime.cfg.db_path, mode).await
+            mcp::run(runtime.db, runtime.cfg.db_path, mode, codes_mode).await
         }
     }
 }
@@ -344,7 +412,7 @@ async fn cmd_wake_up(runtime: RuntimeContext, args: WakeUpArgs) -> Result<()> {
     Ok(())
 }
 
-async fn cmd_status(runtime: RuntimeContext) -> Result<()> {
+async fn cmd_status(runtime: RuntimeContext, codes_mode: bool) -> Result<()> {
     let total_drawers = runtime.db.drawer_count().await?;
     let (wings, rooms) = runtime.db.taxonomy().await?;
     let embedding_profile = runtime.db.embedding_profile().await?;
@@ -364,6 +432,9 @@ async fn cmd_status(runtime: RuntimeContext) -> Result<()> {
     writeln!(&mut out, "AiMem status")?;
     writeln!(&mut out, "=============")?;
     writeln!(&mut out, "db: {}", runtime.cfg.db_path.display())?;
+    if codes_mode {
+        writeln!(&mut out, "database kind: aimem-codes")?;
+    }
     writeln!(&mut out, "drawers: {total_drawers}")?;
     match (
         embedding_profile.provider.as_deref(),
@@ -403,16 +474,36 @@ async fn cmd_status(runtime: RuntimeContext) -> Result<()> {
     Ok(())
 }
 
-async fn load_runtime(db_path: Option<&Path>) -> Result<RuntimeContext> {
-    let mut cfg = Config::load().context("failed to load config")?;
-    if let Some(path) = db_path {
-        cfg.db_path = expand_home(path);
+async fn load_runtime(db_path: Option<&Path>, codes_mode: bool) -> Result<RuntimeContext> {
+    let mut cfg = if codes_mode {
+        Config::default()
+    } else {
+        Config::load().context("failed to load config")?
+    };
+    if codes_mode {
+        cfg.db_path = expand_home(&codes::resolve_path(db_path));
+        if !tokio::fs::try_exists(&cfg.db_path).await? {
+            // Another Pi process can publish the database while this one is starting.
+            if let Err(err) = codes::publish(&cfg.db_path, []).await
+                && !tokio::fs::try_exists(&cfg.db_path).await?
+            {
+                return Err(err);
+            }
+        }
+        cfg.db_path = tokio::fs::canonicalize(&cfg.db_path).await?;
+        codes::verify(&cfg.db_path).await?;
+    } else {
+        if let Some(path) = db_path {
+            cfg.db_path = expand_home(path);
+        }
+        if tokio::fs::try_exists(&cfg.db_path).await? && codes::is_marked(&cfg.db_path).await? {
+            bail!("database is marked aimem-codes; reopen with --codes");
+        }
     }
 
     let db = AimemDb::open(&cfg.db_path)
         .await
         .with_context(|| format!("failed to open AiMem DB at {}", cfg.db_path.display()))?;
-
     Ok(RuntimeContext { cfg, db })
 }
 

@@ -4,7 +4,7 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
 type JsonObject = Record<string, unknown>;
-export type LocalMcpTarget = { command: string; cwd: string; db: string; operation: string };
+export type LocalMcpTarget = { command: string; cwd: string; db: string; operation: string; codes?: boolean };
 type ToolCall = { name: string; arguments: JsonObject };
 
 const MAX_MCP_INPUT = 256 * 1024;
@@ -62,7 +62,7 @@ function toolPayload(result: JsonObject, operation: string): JsonObject {
 }
 
 export async function callLocalTools(
-  { command, cwd, db, operation }: LocalMcpTarget,
+  { command, cwd, db, operation, codes }: LocalMcpTarget,
   calls: ToolCall[],
   verifyClient?: string,
 ): Promise<JsonObject[]> {
@@ -78,7 +78,7 @@ export async function callLocalTools(
   if (Buffer.byteLength(input) > MAX_MCP_INPUT) throw new Error(`${operation} exceeded the local AiMem input limit.`);
   await checkLocalDatabase(db, operation);
   const failure = `${operation} could not verify the local AiMem 0.6.0 MCP response.`;
-  const output = utf8Text(await runBounded(command, ["--mcp", "--plain", "--db-path", db], cwd,
+  const output = utf8Text(await runBounded(command, ["--mcp", "--plain", ...(codes ? ["--codes"] : []), "--db-path", db], cwd,
     MCP_TIMEOUT, MAX_MCP_OUTPUT, failure, { input }));
   let results: JsonObject[];
   try {
@@ -96,9 +96,9 @@ export async function callLocalTools(
   if (verifyClient) {
     const [hello, status] = results.splice(0, 2);
     const database = toolPayload(status, operation);
-    if (!isJsonObject(hello.serverInfo) || hello.serverInfo.name !== "aimem" || hello.serverInfo.version !== "0.6.0" ||
-        database.mode !== "plain" || database.db_path !== db) {
-      throw new Error(`${operation} requires local AiMem 0.6.0 in Plain mode on the pinned database.`);
+    if (!isJsonObject(hello.serverInfo) || hello.serverInfo.name !== "aimem" ||
+        database.mode !== "plain" || database.db_path !== db || (codes && database.db_kind !== "aimem-codes")) {
+      throw new Error(`${operation} requires local AiMem in Plain mode on the pinned database${codes ? " with a Codes marker" : ""}.`);
     }
   }
   return results.map((result) => toolPayload(result, operation));

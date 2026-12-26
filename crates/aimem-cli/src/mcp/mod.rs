@@ -24,16 +24,18 @@ struct ServerState {
     db: AimemDb,
     db_path: PathBuf,
     mode: Mode,
+    codes: bool,
     embedder: Mutex<Option<Arc<dyn Embedder>>>,
     load_embedder: fn() -> Result<Arc<dyn Embedder>>,
 }
 
 impl ServerState {
-    fn new(db: AimemDb, db_path: PathBuf, mode: Mode) -> Self {
+    fn new(db: AimemDb, db_path: PathBuf, mode: Mode, codes: bool) -> Self {
         Self {
             db,
             db_path,
             mode,
+            codes,
             embedder: Mutex::new(None),
             load_embedder: || {
                 Ok(Arc::new(
@@ -59,8 +61,8 @@ impl ServerState {
     }
 }
 
-pub(super) async fn run(db: AimemDb, db_path: PathBuf, mode: Mode) -> Result<()> {
-    let state = ServerState::new(db, db_path, mode);
+pub(super) async fn run(db: AimemDb, db_path: PathBuf, mode: Mode, codes: bool) -> Result<()> {
+    let state = ServerState::new(db, db_path, mode, codes);
 
     let stdin = io::stdin();
     let mut lines = io::BufReader::new(stdin).lines();
@@ -228,6 +230,22 @@ async fn handle_tool_call(state: &ServerState, req_id: Value, params: Option<Val
                 }
             };
             state.tool_delete_drawer(drawer_id).await
+        }
+        "codex_record_repo" if state.codes => {
+            return error_response(
+                req_id,
+                -32000,
+                "Codes accepts only Pi portable Drawer writes",
+            );
+        }
+        "codex_record_experience" | "codex_record_command" | "codex_record_round_summary"
+            if state.codes =>
+        {
+            return error_response(
+                req_id,
+                -32000,
+                "Codes accepts only Pi portable Drawer writes",
+            );
         }
         "codex_record_repo" => state.tool_codex_record_repo(&arguments).await,
         "codex_record_experience" => state.tool_codex_record_experience(&arguments).await,
