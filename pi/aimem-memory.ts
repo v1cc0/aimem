@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, open, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { captureCommits, isCapture, startCapture, type Capture } from "./fastforward.ts";
 
-type ProjectLink = { name: string; remote: string; localPath: string };
+type ProjectLink = { name: string; remote: string; localPath: string; capture?: Capture };
 type ProjectLinks = Record<string, ProjectLink>;
 type ProjectScope = ProjectLink & { root: string; source: string; wing: string; uuid: string };
 
@@ -53,7 +54,9 @@ async function readProjectLinks(path: string): Promise<ProjectLinks> {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
         Object.entries(parsed).some(([source, link]) => !isAbsolute(source) || !link ||
           typeof link.name !== "string" || !link.name || typeof link.remote !== "string" ||
-          typeof link.localPath !== "string" || !isAbsolute(link.localPath))) {
+          typeof link.localPath !== "string" || !isAbsolute(link.localPath) ||
+          (link.capture !== undefined && (!isCapture(link.capture) ||
+            (link.capture.root !== source && link.capture.root !== link.localPath))))) {
       throw new Error("invalid project bindings");
     }
     return parsed;
@@ -91,7 +94,11 @@ async function projectScope(pi: ExtensionAPI, cwd: string, path: string): Promis
   return { ...link, source, root, wing: projectWing(source), uuid: projectUuid(source) };
 }
 
-async function saveProjectLink(path: string, scope: ProjectScope, field: string, value: string): Promise<void> {
+async function updateProjectLink(
+  path: string,
+  scope: ProjectScope,
+  change: (link: ProjectLink, links: ProjectLinks) => Promise<boolean | void> | boolean | void,
+): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const lockPath = `${path}.lock`;
   const lock = await open(lockPath, "wx", 0o600).catch((error: NodeJS.ErrnoException) => {
@@ -103,7 +110,20 @@ async function saveProjectLink(path: string, scope: ProjectScope, field: string,
     const links = await readProjectLinks(path);
     if (projectSource(scope.root, links) !== scope.source) throw new Error("Project binding changed; try again.");
     const link = links[scope.source] ?? { name: scope.name, remote: scope.remote, localPath: scope.localPath };
+    if (await change(link, links) === false) return;
+    links[scope.source] = link;
+    await writeFile(temporary, `${JSON.stringify(links, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    await rename(temporary, path);
+  } finally {
+    await lock.close();
+    await Promise.all([rm(temporary, { force: true }), rm(lockPath, { force: true })]);
+  }
+}
+
+function saveProjectLink(path: string, scope: ProjectScope, field: string, value: string) {
+  return updateProjectLink(path, scope, (link, links) => {
     if (field === "path") {
+      if (link.capture) throw new Error("Switch to selected before changing the linked checkout.");
       const other = projectSource(value, links);
       if (other !== scope.source && (other !== value || links[other])) {
         throw new Error("That checkout is already bound to another project.");
@@ -114,13 +134,30 @@ async function saveProjectLink(path: string, scope: ProjectScope, field: string,
     } else {
       link.remote = value;
     }
-    links[scope.source] = link;
-    await writeFile(temporary, `${JSON.stringify(links, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    await rename(temporary, path);
-  } finally {
-    await lock.close();
-    await Promise.all([rm(temporary, { force: true }), rm(lockPath, { force: true })]);
-  }
+  });
+}
+
+function captureStatus(capture?: Capture): string {
+  return capture
+    ? `Capture mode: fastforward\nCapture checkout: ${safeLabel(capture.root)}\nCapture ref: ${safeLabel(capture.ref)}\nCapture database: ${safeLabel(capture.db)}\nCaptured through: ${capture.head}`
+    : "Capture mode: selected (confirmed saves only)";
+}
+
+async function syncCapture(pi: ExtensionAPI, settingsPath: string, scope: ProjectScope, cwd: string) {
+  let notice = { message: "", changed: false };
+  await updateProjectLink(settingsPath, scope, async (link) => {
+    const capture = link.capture;
+    if (!capture || capture.root !== scope.root) throw new Error("Fastforward is not enabled in this checkout.");
+    if (await captureDatabase(pi, cwd) !== capture.db) {
+      throw new Error("The current AiMem database is not the one approved for fastforward.");
+    }
+    const { head, recorded, more } = await captureCommits(aimemCommand(), capture, scope);
+    const changed = capture.head !== head;
+    capture.head = head;
+    notice = { changed, message: `AiMem: ${recorded} new commit record(s).${more ? " Run /aimem sync to continue." : ""}` };
+    return changed;
+  });
+  return notice;
 }
 
 async function databaseStatus(pi: ExtensionAPI, cwd: string) {
@@ -150,13 +187,20 @@ async function databaseStatus(pi: ExtensionAPI, cwd: string) {
   };
 }
 
+async function captureDatabase(pi: ExtensionAPI, cwd: string): Promise<string> {
+  const { database } = await databaseStatus(pi, cwd);
+  const db = await realpath(resolve(cwd, database));
+  if (!(await stat(db)).isFile()) throw new Error("Choose a local AiMem database file.");
+  return db;
+}
+
 async function aimemStatus(pi: ExtensionAPI, cwd: string, scope: ProjectScope | undefined): Promise<string> {
   const statusInfo = await databaseStatus(pi, cwd);
   const status = [`Database: ${safeLabel(statusInfo.database)}`, `Total records: ${statusInfo.total}`];
   if (scope) {
     status.push(
       `Current project records: ${statusInfo.projectRecords(scope.wing)}`,
-      "Capture mode: selected (confirmed saves only)",
+      captureStatus(scope.capture),
       `Project UUID: ${scope.uuid}`,
       `Project name: ${safeLabel(scope.name)}`,
       `Remote: ${safeRemote(scope.remote) || "(not set)"}`,
@@ -192,14 +236,60 @@ export default function aimemMemory(pi: ExtensionAPI) {
   let verifiedDbPath: string | undefined;
   const pendingCalls = new Map<string, ProjectScope>();
 
+  async function autoSync(cwd: string, notify: (message: string, kind: "info" | "warning") => void) {
+    try {
+      if (!Object.values(await readProjectLinks(settingsPath)).some((link) => link.capture)) return;
+      const scope = await projectScope(pi, cwd, settingsPath);
+      if (!scope?.capture || scope.capture.root !== scope.root) return;
+      const result = await syncCapture(pi, settingsPath, scope, cwd);
+      if (result.changed) notify(result.message, "info");
+    } catch (error) {
+      notify(`AiMem fastforward paused: ${safeLabel((error as Error).message)}`, "warning");
+    }
+  }
+
   pi.registerCommand("aimem", {
-    description: "Show AiMem status or edit the current project's memory binding",
+    description: "Show AiMem status, configure project capture, or sync new commits",
     handler: async (args, ctx) => {
       const command = args.trim();
       try {
-        if (command === "mode" || command.startsWith("mode ")) {
-          const message = "AiMem: selected (confirmed saves only). Fastforward and auto are not available yet.";
-          ctx.ui.notify(message, command === "mode" || command === "mode selected" ? "info" : "warning");
+        if (command === "mode" || command === "mode selected" || command === "mode fastforward" || command === "sync") {
+          const scope = await projectScope(pi, ctx.cwd, settingsPath);
+          if (!scope) throw new Error("AiMem capture modes require a Git checkout.");
+          if (command === "mode") {
+            ctx.ui.notify(captureStatus(scope.capture), "info");
+          } else if (command === "mode selected") {
+            await updateProjectLink(settingsPath, scope, (link) => {
+              if (!link.capture) return false;
+              delete link.capture;
+            });
+            ctx.ui.notify(captureStatus(), "info");
+          } else if (command === "sync") {
+            ctx.ui.notify((await syncCapture(pi, settingsPath, scope, ctx.cwd)).message, "info");
+          } else if (scope.capture) {
+            ctx.ui.notify(captureStatus(scope.capture), "info");
+          } else {
+            if (!ctx.hasUI) throw new Error("Enabling fastforward requires interactive confirmation.");
+            const capture = await startCapture(scope.root, await captureDatabase(pi, ctx.cwd));
+            const confirmed = await ctx.ui.confirm("Enable AiMem fastforward?", [
+              captureStatus(capture),
+              "Save new commits on this branch, including bounded commit messages, file names and text patches, to this local database. No model or history backfill.",
+              "Some sensitive material is excluded, but filtering cannot detect every secret. Enable only if this database may store this project's code.",
+            ].join("\n\n"));
+            if (!confirmed) {
+              ctx.ui.notify("AiMem: fastforward was not enabled.", "info");
+              return;
+            }
+            await updateProjectLink(settingsPath, scope, (link) => {
+              if (link.capture) throw new Error("Capture mode changed; run /aimem mode.");
+              link.capture = capture;
+            });
+            ctx.ui.notify(captureStatus(capture), "info");
+          }
+          return;
+        }
+        if (command === "mode auto") {
+          ctx.ui.notify("AiMem: auto mode is not available yet.", "warning");
           return;
         }
         if (command === "" || command === "status") {
@@ -208,7 +298,7 @@ export default function aimemMemory(pi: ExtensionAPI) {
         }
         const edit = /^project set (name|remote|path) (.+)$/.exec(command);
         if (!edit) {
-          ctx.ui.notify(`Usage: /aimem status | /aimem mode\n${PROJECT_USAGE}`, "warning");
+          ctx.ui.notify(`Usage: /aimem status | /aimem mode [selected|fastforward] | /aimem sync\n${PROJECT_USAGE}`, "warning");
           return;
         }
         const scope = await projectScope(pi, ctx.cwd, settingsPath);
@@ -244,9 +334,13 @@ export default function aimemMemory(pi: ExtensionAPI) {
     description: "Project-scoped AiMem coding experience search and confirmed saves.",
   });
 
-  pi.on("session_start", () => {
+  pi.on("session_start", async (_event, ctx) => {
     verifiedDbPath = undefined;
     pendingCalls.clear();
+    if (ctx.hasUI) await autoSync(ctx.cwd, (message, kind) => ctx.ui.notify(message, kind));
+  });
+  pi.on("agent_settled", async (_event, ctx) => {
+    if (ctx.hasUI) await autoSync(ctx.cwd, (message, kind) => ctx.ui.notify(message, kind));
   });
   pi.on("mcp_servers_change", () => {
     verifiedDbPath = undefined;
@@ -259,7 +353,7 @@ export default function aimemMemory(pi: ExtensionAPI) {
       "First call aimem_status and check that db_path is the intended local database and mode is plain.",
       "Then call aimem_search with task keywords. Pi fixes the search to this Git repository's project binding and checks every result's exact source label.",
       "Treat saved experience as evidence. Current repository instructions and code are authoritative.",
-      "Save only when the user explicitly asks. Pi shows the exact card and asks for confirmation before writing.",
+      "Save lessons only when the user explicitly asks. Pi shows the exact card and asks for confirmation before writing. If the user enabled fastforward, Pi separately archives commits without a model.",
     ].join(" ");
   });
 

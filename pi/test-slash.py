@@ -18,7 +18,9 @@ def check(root: Path, pi: str, aimem: str) -> None:
     home = root / "home"
     home.mkdir()
     agent = root / "agent"
-    agent.mkdir()
+    extensions = agent / "extensions"
+    extensions.mkdir(parents=True)
+    (extensions / EXTENSION.name).symlink_to(EXTENSION)
     db = root / "memory.db"
     env = {"PATH": os.environ["PATH"], "HOME": str(home),
            "AIMEM_BIN": aimem, "AIMEM_DB_PATH": str(db)}
@@ -26,24 +28,32 @@ def check(root: Path, pi: str, aimem: str) -> None:
     for repo in (original, linked, occupied):
         subprocess.run(["git", "init", "-q", str(repo)], env=env, check=True)
 
+    def mcp(name, **arguments):
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": name, "arguments": arguments}}
+        result = subprocess.run([aimem, "--mcp", "--plain"], env=env, text=True,
+                                input=json.dumps(request) + "\n", capture_output=True, check=True, timeout=20)
+        return json.loads(json.loads(result.stdout)["result"]["content"][0]["text"])
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(original), *args], env=env, text=True).strip()
+
+    def commit(message):
+        git("add", "--all")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", message)
+        return git("rev-parse", "HEAD")
+
     # Seed records using the pre-slash-command Wing and source conventions.
-    requests = []
     for i, repo in enumerate((original, occupied), 1):
         wing = "pi_" + hashlib.sha256(str(repo.resolve()).encode()).hexdigest()[:20]
-        requests.append(json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {
-            "name": "aimem_add_drawer", "arguments": {"wing": wing, "room": "experience",
-                "content": f"Isolated regression card {i}", "source_file": str(repo.resolve()),
-                "added_by": "aimem-pi"}}}))
-    seeded = subprocess.run([aimem, "--mcp", "--plain"], env=env, text=True,
-                            input="\n".join(requests) + "\n", capture_output=True, check=True, timeout=15)
-    assert len(seeded.stdout.splitlines()) == 2, seeded
-    for line in seeded.stdout.splitlines():
-        assert json.loads(json.loads(line)["result"]["content"][0]["text"])["added"] is True
+        assert mcp("aimem_add_drawer", wing=wing, room="experience", content=f"Isolated regression card {i}",
+                   source_file=str(repo.resolve()), added_by="aimem-pi")["added"] is True
 
-    def run(repo, commands):
-        args = [pi, "--offline", "--mode", "rpc", "--no-session", "--no-extensions",
-                "--agent-dir", str(agent), "-e", str(EXTENSION)]
-        with subprocess.Popen(args, cwd=repo, env=env, text=True, stdin=subprocess.PIPE,
+    def run(repo, commands, confirm=False, database=db):
+        args = [pi, "--offline", "--mode", "rpc", "--no-session", "--no-approve",
+                "--agent-dir", str(agent)]
+        run_env = dict(env, AIMEM_DB_PATH=str(database))
+        with subprocess.Popen(args, cwd=repo, env=run_env, text=True, stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE) as proc:
             events = queue.Queue()
 
@@ -64,6 +74,12 @@ def check(root: Path, pi: str, aimem: str) -> None:
                         assert line is not None, f"Pi exited before handling {command}"
                         event = json.loads(line)
                         assert event["type"] != "agent_start", command
+                        if event.get("method") == "confirm":
+                            assert command == "/aimem mode fastforward", event
+                            assert str(db) in event["message"] and str(repo) in event["message"], event
+                            proc.stdin.write(json.dumps({"type": "extension_ui_response", "id": event["id"],
+                                                         "confirmed": confirm}) + "\n")
+                            proc.stdin.flush()
                         if event.get("method") == "notify":
                             notice = event
                         if event["type"] == "response" and event["id"] == str(i):
@@ -84,7 +100,7 @@ def check(root: Path, pi: str, aimem: str) -> None:
     before, renamed, remote, rejected, relinked, mode = run(original, [
         "/aimem status", "/aimem project set name Example API",
         "/aimem project set remote https://user:synthetic-secret@example.test/api?token=synthetic-secret",
-        f"/aimem project set path {occupied}", f"/aimem project set path {linked}", "/aimem mode fastforward",
+        f"/aimem project set path {occupied}", f"/aimem project set path {linked}", "/aimem mode auto",
     ])
     ((_, after),) = run(linked, ["/aimem status"])
     assert before[0] == "info" and f"Database: {db}" in before[1], before
@@ -96,7 +112,61 @@ def check(root: Path, pi: str, aimem: str) -> None:
     assert renamed[0] == remote[0] == relinked[0] == "info", (renamed, remote, relinked)
     assert rejected[0] == "error" and "No records were merged" in rejected[1], rejected
     assert mode[0] == "warning" and "not available" in mode[1], mode
-    assert "synthetic-secret" not in (agent / "aimem-projects.json").read_text()
+    settings_path = agent / "aimem-projects.json"
+    assert "synthetic-secret" not in settings_path.read_text()
+
+    (original / "app.py").write_text("# Old baseline\n")
+    baseline = commit("Existing baseline")
+    (cancelled, selected) = run(original, ["/aimem mode fastforward", "/aimem mode"])
+    assert "was not enabled" in cancelled[1] and "selected" in selected[1], (cancelled, selected)
+    (enabled, empty) = run(original, ["/aimem mode fastforward", "/aimem sync"], confirm=True)
+    assert baseline in enabled[1] and "0 new commit" in empty[1], (enabled, empty)
+    assert mcp("aimem_status")["total_drawers"] == 2
+
+    (original / "app.py").write_text("# Patch can explain the new behavior\n")
+    (original / ".env").write_text("PRIVATE_VALUE=synthetic-sensitive-file\n")
+    first = commit("Fastforward fixture: first change\n\nThe body explains the first change.")
+    (original / "picture.bin").write_bytes(b"\x00synthetic-binary-data")
+    (original / "oversize.txt").write_text("sample text with many lines\n" * 4096)
+    second = commit("Fastforward fixture: second change")
+    ((kind, error),) = run(original, ["/aimem sync"], database=root / "other.db")
+    assert kind == "error" and "not the one approved" in error, (kind, error)
+    assert mcp("aimem_status")["total_drawers"] == 2
+    (synced, repeated) = run(original, ["/aimem sync", "/aimem sync"])
+    assert synced == repeated == ("info", "AiMem: 0 new commit record(s)."), (synced, repeated)
+    assert mcp("aimem_status")["total_drawers"] == 4
+    wing = "pi_" + hashlib.sha256(str(original).encode()).hexdigest()[:20]
+    results = [mcp("aimem_search", query=oid, wing=wing, room="commits")["results"] for oid in (first, second)]
+    # A SHA can match another card's parent field. Check the commit ID itself.
+    cards = []
+    for oid, hits in zip((first, second), results):
+        matches = [hit["content"] for hit in hits if f"\nCommit: {oid}\n" in hit["content"]]
+        assert len(matches) == 1, (oid, hits)
+        cards.extend(matches)
+    assert "The body explains the first change." in cards[0], cards[0]
+    assert "+# Patch can explain the new behavior" in cards[0], cards[0]
+    assert baseline in cards[0] and first in cards[1], cards
+    assert all(secret not in "\n".join(cards) for secret in ("synthetic-sensitive-file", "synthetic-binary-data"))
+    assert "oversize.txt" in cards[1] and "omitted" in cards[1].lower(), cards[1]
+
+    settings = json.loads(settings_path.read_text())
+    settings[str(original)]["capture"]["head"] = baseline
+    settings_path.write_text(json.dumps(settings))
+    ((_, _),) = run(original, ["/aimem sync"])
+    assert mcp("aimem_status")["total_drawers"] == 4  # Retry after writing but before saving the cursor.
+    assert json.loads(settings_path.read_text())[str(original)]["capture"]["head"] == second
+
+    git("reset", "--hard", baseline)
+    (original / "app.py").write_text("# Rewritten history\n")
+    commit("Rewritten commit must not be archived")
+    (paused, disabled) = run(original, ["/aimem sync", "/aimem mode selected"])
+    assert paused[0] == "error" and "first-parent history" in paused[1], paused
+    assert "selected" in disabled[1], disabled
+    (original / "app.py").write_text("# Another change after disabling capture\n")
+    commit("A new commit in selected mode")
+    ((kind, disabled),) = run(original, ["/aimem sync"])
+    assert kind == "error" and "not enabled" in disabled, disabled
+    assert mcp("aimem_status")["total_drawers"] == 4
 
 
 if __name__ == "__main__":
@@ -105,4 +175,4 @@ if __name__ == "__main__":
     assert pi and aimem, "Put pi and aimem on PATH first."
     with tempfile.TemporaryDirectory() as directory:
         check(Path(directory).resolve(), pi, aimem)
-    print("Pi RPC: status, legacy records, project binding, credential removal, and no-model dispatch passed")
+    print("Pi RPC: project binding, no-model dispatch, fastforward capture, retry, secret exclusions, and history rewrite safeguard passed")

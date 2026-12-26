@@ -72,14 +72,23 @@ Keep the chosen AiMem database path stable across Pi sessions. A search result i
 | `/aimem project set name My Project` | Changes the display name. |
 | `/aimem project set remote https://example.com/team/repo.git` | Changes the displayed remote, not Git's configuration. Use `-` to clear it. For URLs, the extension discards credentials, query, and fragment before saving. Do not paste secrets into a command. |
 | `/aimem project set path /path/to/checkout` | Links an existing checkout to this project's UUID and memories. The original path remains an anchor. A target that already has a different binding or its own records in the selected database is rejected; this command does not merge projects. |
-| `/aimem mode` | Shows the current capture mode. Only `selected` is enabled in this version. |
+| `/aimem mode [selected\|fastforward]` | Shows the capture mode or switches it. `selected` is the default; `fastforward` requires confirmation and starts after the current commit. |
+| `/aimem sync` | Captures the next batch of new commits for the enabled checkout and branch. Does not call a model. |
 
 Bindings are stored in `aimem-projects.json` in the Pi agent directory (normally `~/.pi/agent/`). The UUID identifies the original project scope; it is not an editable label. Editing or linking does not rewrite Drawers or change the existing Wing. An unlinked clone remains a separate scope. The commands use the local AiMem CLI; use an absolute `AIMEM_DB_PATH` for the same database across checkouts. If you override the extension's MCP server in Pi settings, make sure it points to that same database. To run the isolated, no-model check: `python3 pi/test-slash.py` with `pi` and `aimem` on `PATH`.
 
+## Fastforward: local commit archives
+
+Run `/aimem mode fastforward` on a branch with an existing commit. Confirm the checkout, ref, database file, and baseline commit. Pi then checks that ref when an interactive or RPC session starts or an agent run settles. Use `/aimem sync` after a commit made in another terminal if you do not want to wait. Pi does not install a Git hook, and does not run while closed. The pinned branch can advance through a local commit or a pull; this is a branch archive, not a record of who initiated the commit.
+
+- Each record contains the commit ID, parents, subject and body, changed files, and a bounded text patch. Merge commits are compared with their first parent; merged side-branch commits are not captured separately. Hosted PR comments are not available in Git.
+- Records go to the project's `commits` Room, separate from `experience`. This feature does not send patches to a model or add them to ordinary agent recall.
+- Each pass captures up to 10 commits. Limits are 8 KiB for the message, 200 paths or 32 KiB for the file list, and 32 KiB for the patch. Over-limit fields are omitted and marked. Common sensitive paths, unsafe text, and likely secrets are filtered; binary payloads are not requested. **This is not a secret scanner.** Enable capture only if the database can store the project's source code and commit text.
+- Restarting resumes from the stored cursor. If the active database changes, Git history is rewritten, or the pinned ref is gone, capture stops rather than writing to the old database or importing older history. A failed save leaves the cursor unchanged; retry with `/aimem sync`. Switch to `selected` to stop, then re-enable on the desired branch to set a new baseline without backfill. Linking a different checkout also requires switching to `selected` first.
+- The pilot uses the AiMem 0.6.0 Plain MCP interface and Git with `--attr-source` support. It pauses if it would have to verify more than 4,096 new commits at once. It uses a shared local settings lock while saving a batch; if Pi is killed and leaves `aimem-projects.json.lock` behind, remove that lock only after confirming no Pi process is using it.
+
 ## Capture and inspection roadmap (not yet implemented)
 
-- **`selected`** is the default: write a lesson only when requested and confirmed.
-- **`fastforward`** is a local PR-style record for each new commit, without a model: commit ID and parent(s), subject and message, changed files, and patch (with explicit limits for large or binary changes). Git contains commit messages and changes to code comments, but not hosted PR review threads; those would need a separate, explicitly authorized integration. Do not silently backfill history or copy raw patches into prompts. Define opt-in scope, sensitive-file handling, commit deduplication, and the merge-commit diff policy before enabling it.
 - **`auto`** adds a concise technical summary: why the change was made, how it works, and what was verified or remains unknown. Require an explicitly selected model and a per-commit input/output budget. Keep the local capture separate from summarization so a model failure does not lose the commit record or block Git.
 - **`/aimem inspect`** should first let the user search and preview project memory without a model, then explicitly choose which records to add to the current conversation. Adding context need not start an agent turn; asking the agent to synthesize those records is a separate action.
 
