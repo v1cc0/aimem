@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { captureCommits, isCapture, startCapture, type Capture } from "./fastforward.ts";
+import { inspect } from "./inspect.ts";
 
 type ProjectLink = { name: string; remote: string; localPath: string; capture?: Capture };
 type ProjectLinks = Record<string, ProjectLink>;
@@ -249,10 +250,18 @@ export default function aimemMemory(pi: ExtensionAPI) {
   }
 
   pi.registerCommand("aimem", {
-    description: "Show AiMem status, configure project capture, or sync new commits",
+    description: "Show AiMem status, inspect scoped project memory, configure capture, or sync commits",
     handler: async (args, ctx) => {
       const command = args.trim();
       try {
+        if (command === "inspect" || command.startsWith("inspect ")) {
+          const scope = await projectScope(pi, ctx.cwd, settingsPath);
+          if (!scope) throw new Error("AiMem inspect requires a Git checkout.");
+          await inspect(pi, ctx, {
+            command: aimemCommand(), cwd: scope.root, db: await captureDatabase(pi, ctx.cwd), operation: "AiMem inspect",
+          }, scope, command.slice("inspect".length).trim());
+          return;
+        }
         if (command === "mode" || command === "mode selected" || command === "mode fastforward" || command === "sync") {
           const scope = await projectScope(pi, ctx.cwd, settingsPath);
           if (!scope) throw new Error("AiMem capture modes require a Git checkout.");
@@ -298,7 +307,7 @@ export default function aimemMemory(pi: ExtensionAPI) {
         }
         const edit = /^project set (name|remote|path) (.+)$/.exec(command);
         if (!edit) {
-          ctx.ui.notify(`Usage: /aimem status | /aimem mode [selected|fastforward] | /aimem sync\n${PROJECT_USAGE}`, "warning");
+          ctx.ui.notify(`Usage: /aimem status | /aimem inspect [keywords] | /aimem mode [selected|fastforward] | /aimem sync\n${PROJECT_USAGE}`, "warning");
           return;
         }
         const scope = await projectScope(pi, ctx.cwd, settingsPath);

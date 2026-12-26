@@ -74,6 +74,7 @@ Keep the chosen AiMem database path stable across Pi sessions. A search result i
 | `/aimem project set path /path/to/checkout` | Links an existing checkout to this project's UUID and memories. The original path remains an anchor. A target that already has a different binding or its own records in the selected database is rejected; this command does not merge projects. |
 | `/aimem mode [selected\|fastforward]` | Shows the capture mode or switches it. `selected` is the default; `fastforward` requires confirmation and starts after the current commit. |
 | `/aimem sync` | Captures the next batch of new commits for the enabled checkout and branch. Does not call a model. |
+| `/aimem inspect [keywords]` | Searches this project's lessons and commit archives. Pick one result and confirm its preview to add it to the current conversation without starting a model turn. |
 
 Bindings are stored in `aimem-projects.json` in the Pi agent directory (normally `~/.pi/agent/`). The UUID identifies the original project scope; it is not an editable label. Editing or linking does not rewrite Drawers or change the existing Wing. An unlinked clone remains a separate scope. The commands use the local AiMem CLI; use an absolute `AIMEM_DB_PATH` for the same database across checkouts. If you override the extension's MCP server in Pi settings, make sure it points to that same database. To run the isolated, no-model check: `python3 pi/test-slash.py` with `pi` and `aimem` on `PATH`.
 
@@ -87,10 +88,14 @@ Run `/aimem mode fastforward` on a branch with an existing commit. Confirm the c
 - Restarting resumes from the stored cursor. If the active database changes, Git history is rewritten, or the pinned ref is gone, capture stops rather than writing to the old database or importing older history. A failed save leaves the cursor unchanged; retry with `/aimem sync`. Switch to `selected` to stop, then re-enable on the desired branch to set a new baseline without backfill. Linking a different checkout also requires switching to `selected` first.
 - The pilot uses the AiMem 0.6.0 Plain MCP interface and Git with `--attr-source` support. It pauses if it would have to verify more than 4,096 new commits at once. It uses a shared local settings lock while saving a batch; if Pi is killed and leaves `aimem-projects.json.lock` behind, remove that lock only after confirming no Pi process is using it.
 
-## Capture and inspection roadmap (not yet implemented)
+## Inspect project memory
+
+Run `/aimem inspect <keywords>` in an idle Pi conversation, or run `/aimem inspect` to enter the query in a dialog. Pi shows up to five keyword matches from each of `experience` and `commits`, with exact project scope. Select a record to see the exact text Pi would attach, then confirm or cancel. Pi attaches only that preview; commit previews include the message and IDs, not the patch. Browsing and attaching do not call a model or write a Drawer. Once attached, the preview is part of the conversation and can reach the model on your next prompt. Treat it as historical evidence, not instructions.
+
+## Capture and portability roadmap (not yet implemented)
 
 - **`auto`** adds a concise technical summary: why the change was made, how it works, and what was verified or remains unknown. Require an explicitly selected model and a per-commit input/output budget. Keep the local capture separate from summarization so a model failure does not lose the commit record or block Git.
-- **`/aimem inspect`** should first let the user search and preview project memory without a model, then explicitly choose which records to add to the current conversation. Adding context need not start an agent turn; asking the agent to synthesize those records is a separate action.
+- **Code-database portability** comes after inspect: a dedicated `aimem-codes.db` with a database marker, and local CLI merge and split commands that do not overwrite their inputs.
 
 ## Known limits for this first trial
 

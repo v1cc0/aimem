@@ -1,8 +1,6 @@
-import { isUtf8 } from "node:buffer";
-import { execFile } from "node:child_process";
-import { realpath, stat } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { devNull } from "node:os";
-import { isAbsolute } from "node:path";
+import { callLocalTools, checkLocalDatabase, isAbsolutePath, isJsonObject, runBounded, utf8Text } from "./local-mcp.ts";
 
 export type Capture = { root: string; ref: string; head: string; db: string };
 
@@ -17,20 +15,17 @@ const MAX_MESSAGE = 8 * 1024;
 const MAX_PATH_BYTES = 32 * 1024;
 const MAX_PATHS = 200;
 const MAX_PATCH = 32 * 1024;
-const MAX_MCP_INPUT = 256 * 1024;
-const MAX_MCP_OUTPUT = 2 * 1024 * 1024;
 const GIT_TIMEOUT = 5000;
-const MCP_TIMEOUT = 15000;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--ignore-submodules=none"];
 const HISTORY_ERROR = "Fastforward cannot verify the cursor on the pinned branch's first-parent history. No commits were captured.";
 
 function object(value: unknown): value is JsonObject {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+  return isJsonObject(value);
 }
 
 function absolutePath(value: unknown): value is string {
-  return typeof value === "string" && isAbsolute(value) && !value.includes("\0");
+  return isAbsolutePath(value);
 }
 
 export function isCapture(value: unknown): value is Capture {
@@ -40,25 +35,6 @@ export function isCapture(value: unknown): value is Capture {
   return ref.startsWith("refs/heads/") && !ref.includes("..") && !ref.includes("@{") && !ref.endsWith(".") &&
     !/[\u0000-\u0020\u007f~^:?*\[\\]/u.test(ref) &&
     ref.split("/").every((part) => part && !part.startsWith(".") && !part.endsWith(".lock"));
-}
-
-function run(command: string, args: string[], cwd: string, timeout: number, maxBuffer: number, failure: string,
-             options: { input?: string; env?: NodeJS.ProcessEnv; omitLarge?: boolean } = {}): Promise<Buffer | undefined> {
-  return new Promise((resolve, reject) => {
-    try {
-      const child = execFile(command, args, { cwd, timeout, maxBuffer, env: options.env, encoding: "buffer", killSignal: "SIGKILL" },
-        (error, stdout) => {
-          if (!error) resolve(stdout);
-          else if (options.omitLarge && error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
-                   error.message.startsWith("stdout ")) resolve(undefined);
-          else reject(new Error(failure));
-        });
-      child.stdin?.on("error", () => {});
-      child.stdin?.end(options.input);
-    } catch {
-      reject(new Error(failure));
-    }
-  });
 }
 
 function gitEnv(): NodeJS.ProcessEnv {
@@ -72,12 +48,12 @@ function gitEnv(): NodeJS.ProcessEnv {
 }
 
 function git(root: string, args: string[], maxBuffer: number, failure: string, omitLarge = false) {
-  return run("git", ["--no-pager", "-c", `core.attributesFile=${devNull}`, "-c", "core.quotePath=true", ...args],
+  return runBounded("git", ["--no-pager", "-c", `core.attributesFile=${devNull}`, "-c", "core.quotePath=true", ...args],
     root, GIT_TIMEOUT, maxBuffer, failure, { env: gitEnv(), omitLarge });
 }
 
 function text(data: Buffer | undefined): string | undefined {
-  return data && isUtf8(data) ? data.toString("utf8") : undefined;
+  return utf8Text(data);
 }
 
 async function checkoutRoot(root: string): Promise<string> {
@@ -91,9 +67,7 @@ async function checkoutRoot(root: string): Promise<string> {
 }
 
 async function checkDatabase(db: string) {
-  const failure = "Fastforward requires the pinned, existing AiMem database file.";
-  if (!absolutePath(db) || await realpath(db).catch(() => undefined) !== db ||
-      !(await stat(db).catch(() => undefined))?.isFile()) throw new Error(failure);
+  await checkLocalDatabase(db, "Fastforward");
 }
 
 async function branchHead(root: string, ref: string, failure: string): Promise<string> {
@@ -158,42 +132,16 @@ async function commitRecord(root: string, sha: string, parents: string[], scope:
 }
 
 async function mcp(command: string, capture: Capture, requests: { method: string; params?: JsonObject }[]): Promise<JsonObject[]> {
-  const failure = "Fastforward could not verify the local AiMem 0.6.0 MCP response.";
-  const input = requests.map((request, id) => JSON.stringify({ jsonrpc: "2.0", id, ...request })).join("\n") + "\n";
-  if (Buffer.byteLength(input) > MAX_MCP_INPUT) throw new Error("Fastforward exceeded the local AiMem input limit.");
-  await checkDatabase(capture.db);
-  const output = text(await run(command, ["--mcp", "--plain", "--db-path", capture.db], capture.root,
-    MCP_TIMEOUT, MAX_MCP_OUTPUT, failure, { input }));
-  try {
-    const lines = output?.trimEnd().split("\n");
-    if (lines?.length !== requests.length) throw new Error();
-    return lines.map((line, id) => {
-      const response: unknown = JSON.parse(line);
-      if (!object(response) || response.jsonrpc !== "2.0" || response.id !== id || "error" in response ||
-          !object(response.result) || response.result.isError) throw new Error();
-      return response.result;
-    });
-  } catch {
-    throw new Error(failure);
-  }
-}
-
-function toolPayload(result: JsonObject): JsonObject {
-  const blocks = result.content;
-  if (Array.isArray(blocks) && blocks.length === 1 && object(blocks[0]) &&
-      blocks[0].type === "text" && typeof blocks[0].text === "string") {
-    try {
-      const value: unknown = JSON.parse(blocks[0].text);
-      if (object(value)) return value;
-    } catch { /* Never expose tool output in errors. */ }
-  }
-  throw new Error("Fastforward received an invalid local AiMem tool response.");
+  const verifyClient = requests.some((request) => request.method === "initialize") ? ACTOR : undefined;
+  const calls = verifyClient ? [] : requests.filter((request) => request.method === "tools/call")
+    .map((request) => request.params as { name: string; arguments: JsonObject });
+  return callLocalTools({ command, cwd: capture.root, db: capture.db, operation: "Fastforward" }, calls, verifyClient);
 }
 
 async function addRecord(command: string, capture: Capture, scope: Scope, content: string): Promise<boolean> {
   const args = { wing: scope.wing, room: ROOM, source_file: scope.source, content, added_by: ACTOR };
-  const [result] = await mcp(command, capture, [{ method: "tools/call", params: { name: "aimem_add_drawer", arguments: args } }]);
-  const payload = toolPayload(result);
+  const [payload] = await mcp(command, capture, [{ method: "tools/call", params: { name: "aimem_add_drawer", arguments: args } }]);
+  if (!payload) throw new Error("Fastforward received an invalid local AiMem tool response.");
   const matches = (drawer: unknown) => object(drawer) && typeof drawer.id === "string" && !!drawer.id &&
     Object.entries(args).every(([key, value]) => drawer[key] === value);
   if (payload.added === true && payload.duplicate === false && payload.embedding_stored === false && matches(payload.drawer)) return true;
@@ -226,15 +174,10 @@ Promise<{ head: string; recorded: number; more: boolean }> {
     previous = sha;
   }
 
-  const [hello, status] = await mcp(command, capture, [
+  await mcp(command, capture, [
     { method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: ACTOR, version: "1" } } },
     { method: "tools/call", params: { name: "aimem_status", arguments: {} } },
   ]);
-  const database = toolPayload(status);
-  if (!object(hello.serverInfo) || hello.serverInfo.name !== "aimem" || hello.serverInfo.version !== "0.6.0" ||
-      database.mode !== "plain" || database.db_path !== capture.db) {
-    throw new Error("Fastforward requires local AiMem 0.6.0 in Plain mode on the pinned database.");
-  }
   let recorded = 0;
   for (const content of records) if (await addRecord(command, capture, scope, content)) recorded++;
   return { head: previous, recorded, more: commits.length > batch.length };
