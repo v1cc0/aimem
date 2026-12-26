@@ -43,7 +43,7 @@ Do not import whole conversations by default. Raw history is large, can be incom
 
 For each call, the extension resolves the canonical Git root. It makes a stable private Wing from a SHA-256 digest of that root, uses the `experience` Room, and overwrites caller-supplied scope on search and add. Search returns at most five short records after exact Wing, Room, and `source_file` checks. This keeps records from similarly named repositories out of the model context. Saves use the same scope and provenance and require an interactive confirmation that shows the database path, repository, and exact text. A repeated exact text does not expose the existing record's details.
 
-The Wing is derived from the canonical absolute Git root. Moving or cloning the repository to another path creates a separate memory scope by design. This is organization, not access control: the database remains a local user store.
+The Wing is derived from the canonical absolute Git root of the original checkout. A new clone starts with a separate scope unless you link it explicitly. This is organization, not access control: the database remains a local user store.
 
 The extension requires `aimem` on `PATH`. Set `AIMEM_BIN` if the executable is elsewhere. It uses AiMem's normal database selection: `AIMEM_DB_PATH`, `~/.aimem/config.json`, then `~/.aimem/aimem.db`. On the first use, call `aimem_status` and check `db_path` and `mode` before searching. Starting the MCP server opens its selected database, so a missing database may be created at startup. Set `AIMEM_DB_PATH` before starting Pi if the trial should use a dedicated file. The Pi server name is `aimem_local_coding_memory`; a Pi MCP configuration with the same name takes precedence and should be checked if this extension reports an unexpected database.
 
@@ -63,6 +63,25 @@ ln -s /absolute/path/to/aimem/pi/aimem-memory.ts ~/.pi/agent/extensions/aimem-me
 ```
 
 Keep the chosen AiMem database path stable across Pi sessions. A search result is a prompt to check current repository instructions and code. If it does not apply, ignore it.
+
+## Pi slash commands (no model required)
+
+| Command | What it does |
+| --- | --- |
+| `/aimem status` | Shows the local database path, its total Drawer count, the current project's count, and its UUID, name, remote, and local path. Outside Git it shows only the database status. |
+| `/aimem project set name My Project` | Changes the display name. |
+| `/aimem project set remote https://example.com/team/repo.git` | Changes the displayed remote, not Git's configuration. Use `-` to clear it. For URLs, the extension discards credentials, query, and fragment before saving. Do not paste secrets into a command. |
+| `/aimem project set path /path/to/checkout` | Links an existing checkout to this project's UUID and memories. The original path remains an anchor. A target that already has a different binding or its own records in the selected database is rejected; this command does not merge projects. |
+| `/aimem mode` | Shows the current capture mode. Only `selected` is enabled in this version. |
+
+Bindings are stored in `aimem-projects.json` in the Pi agent directory (normally `~/.pi/agent/`). The UUID identifies the original project scope; it is not an editable label. Editing or linking does not rewrite Drawers or change the existing Wing. An unlinked clone remains a separate scope. The commands use the local AiMem CLI; use an absolute `AIMEM_DB_PATH` for the same database across checkouts. If you override the extension's MCP server in Pi settings, make sure it points to that same database. To run the isolated, no-model check: `python3 pi/test-slash.py` with `pi` and `aimem` on `PATH`.
+
+## Capture and inspection roadmap (not yet implemented)
+
+- **`selected`** is the default: write a lesson only when requested and confirmed.
+- **`fastforward`** is a local PR-style record for each new commit, without a model: commit ID and parent(s), subject and message, changed files, and patch (with explicit limits for large or binary changes). Git contains commit messages and changes to code comments, but not hosted PR review threads; those would need a separate, explicitly authorized integration. Do not silently backfill history or copy raw patches into prompts. Define opt-in scope, sensitive-file handling, commit deduplication, and the merge-commit diff policy before enabling it.
+- **`auto`** adds a concise technical summary: why the change was made, how it works, and what was verified or remains unknown. Require an explicitly selected model and a per-commit input/output budget. Keep the local capture separate from summarization so a model failure does not lose the commit record or block Git.
+- **`/aimem inspect`** should first let the user search and preview project memory without a model, then explicitly choose which records to add to the current conversation. Adding context need not start an agent turn; asking the agent to synthesize those records is a separate action.
 
 ## Known limits for this first trial
 

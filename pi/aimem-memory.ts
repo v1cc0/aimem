@@ -1,35 +1,177 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { realpath } from "node:fs/promises";
+import { mkdir, open, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-type ProjectScope = { root: string; wing: string };
-type PendingCall = ProjectScope;
+type ProjectLink = { name: string; remote: string; localPath: string };
+type ProjectLinks = Record<string, ProjectLink>;
+type ProjectScope = ProjectLink & { root: string; source: string; wing: string; uuid: string };
 
 const SERVER = "aimem_local_coding_memory";
 const PREFIX = "mcp__aimem_local_coding_memory__";
 const ROOM = "experience";
 const MAX_RESULTS = 5;
 const MAX_CARD_LENGTH = 1200;
+const PROJECT_USAGE = "Usage: /aimem project set <name|remote|path> <value>";
 
-function projectWing(root: string): string {
-  const digest = createHash("sha256").update(root).digest("hex").slice(0, 20);
-  return `pi_${digest}`;
+function projectWing(source: string): string {
+  return `pi_${createHash("sha256").update(source).digest("hex").slice(0, 20)}`;
 }
 
-async function projectScope(pi: ExtensionAPI, cwd: string): Promise<ProjectScope | undefined> {
-  const result = await pi.exec("git", ["rev-parse", "--show-toplevel"], { cwd, timeout: 5000 });
-  const root = result.stdout.trim();
-  if (result.code !== 0 || result.killed || !root) return undefined;
+function projectUuid(source: string): string {
+  const bytes = createHash("sha256").update(source).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x80;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const id = bytes.toString("hex");
+  return [id.slice(0, 8), id.slice(8, 12), id.slice(12, 16), id.slice(16, 20), id.slice(20)].join("-");
+}
 
+function safeLabel(value: string): string {
+  return value.replace(/\p{Cc}/gu, "");
+}
+
+function safeRemote(value: string): string {
+  const remote = safeLabel(value);
+  if (!remote.includes("://")) return remote;
   try {
-    const canonicalRoot = await realpath(root);
-    return { root: canonicalRoot, wing: projectWing(canonicalRoot) };
+    const url = new URL(remote);
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+    return url.href;
   } catch {
-    return undefined;
+    return "";
   }
+}
+
+async function readProjectLinks(path: string): Promise<ProjectLinks> {
+  try {
+    const parsed: ProjectLinks = JSON.parse(await readFile(path, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+        Object.entries(parsed).some(([source, link]) => !isAbsolute(source) || !link ||
+          typeof link.name !== "string" || !link.name || typeof link.remote !== "string" ||
+          typeof link.localPath !== "string" || !isAbsolute(link.localPath))) {
+      throw new Error("invalid project bindings");
+    }
+    return parsed;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new Error(`Cannot read project bindings at ${path}: ${(error as Error).message}`);
+  }
+}
+
+function projectSource(root: string, links: ProjectLinks): string {
+  const matches = Object.entries(links)
+    .filter(([source, link]) => source === root || link.localPath === root)
+    .map(([source]) => source);
+  if (matches.length > 1) throw new Error("This checkout has conflicting AiMem project bindings.");
+  return matches[0] ?? root;
+}
+
+async function gitRoot(pi: ExtensionAPI, cwd: string): Promise<string | undefined> {
+  const result = await pi.exec("git", ["rev-parse", "--show-toplevel"], { cwd, timeout: 5000 });
+  const root = result.stdout.replace(/\r?\n$/, "");
+  if (result.code === 0 && !result.killed && isAbsolute(root)) return realpath(root);
+}
+
+async function projectScope(pi: ExtensionAPI, cwd: string, path: string): Promise<ProjectScope | undefined> {
+  const root = await gitRoot(pi, cwd);
+  if (!root) return undefined;
+  const links = await readProjectLinks(path);
+  const source = projectSource(root, links);
+  let link = links[source];
+  if (!link) {
+    const remote = await pi.exec("git", ["remote", "get-url", "origin"], { cwd: root, timeout: 5000 });
+    link = { name: basename(root), remote: remote.code === 0 ? safeRemote(remote.stdout.trim()) : "", localPath: root };
+  }
+  // Keep the original Wing and source label so bindings do not orphan earlier cards.
+  return { ...link, source, root, wing: projectWing(source), uuid: projectUuid(source) };
+}
+
+async function saveProjectLink(path: string, scope: ProjectScope, field: string, value: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  const lockPath = `${path}.lock`;
+  const lock = await open(lockPath, "wx", 0o600).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "EEXIST") throw new Error(`Project bindings are locked: ${lockPath}`);
+    throw error;
+  });
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    const links = await readProjectLinks(path);
+    if (projectSource(scope.root, links) !== scope.source) throw new Error("Project binding changed; try again.");
+    const link = links[scope.source] ?? { name: scope.name, remote: scope.remote, localPath: scope.localPath };
+    if (field === "path") {
+      const other = projectSource(value, links);
+      if (other !== scope.source && (other !== value || links[other])) {
+        throw new Error("That checkout is already bound to another project.");
+      }
+      link.localPath = value;
+    } else if (field === "name") {
+      link.name = value;
+    } else {
+      link.remote = value;
+    }
+    links[scope.source] = link;
+    await writeFile(temporary, `${JSON.stringify(links, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    await rename(temporary, path);
+  } finally {
+    await lock.close();
+    await Promise.all([rm(temporary, { force: true }), rm(lockPath, { force: true })]);
+  }
+}
+
+async function databaseStatus(pi: ExtensionAPI, cwd: string) {
+  const result = await pi.exec(aimemCommand(), ["status"], { cwd, timeout: 15000, maxBuffer: 256 * 1024 });
+  if (result.code !== 0 || result.killed || result.truncated) {
+    throw new Error("Could not read AiMem status. Check the executable and database configuration.");
+  }
+
+  // shortcut: parse the 0.6 CLI status format until it offers a structured status command.
+  const lines = result.stdout.split(/\r?\n/);
+  const database = lines.find((line) => line.startsWith("db: "))?.slice(4);
+  const total = lines.find((line) => /^drawers: \d+$/.test(line))?.slice(9);
+  if (!database || total === undefined) throw new Error("Unrecognized AiMem status output.");
+  const wingsStart = lines.indexOf("wings:");
+  const wingsEnd = lines.indexOf("rooms:", wingsStart + 1);
+  if (wingsStart < 0 || wingsEnd < 0) throw new Error("AiMem status did not include project counts.");
+  const wings = lines.slice(wingsStart + 1, wingsEnd);
+  return {
+    database,
+    total,
+    projectRecords(wing: string): number {
+      const prefix = `  - ${wing}: `;
+      const count = wings.find((line) => line.startsWith(prefix))?.slice(prefix.length) ?? "0";
+      if (!/^\d+$/.test(count)) throw new Error("AiMem returned an invalid project count.");
+      return Number(count);
+    },
+  };
+}
+
+async function aimemStatus(pi: ExtensionAPI, cwd: string, scope: ProjectScope | undefined): Promise<string> {
+  const statusInfo = await databaseStatus(pi, cwd);
+  const status = [`Database: ${safeLabel(statusInfo.database)}`, `Total records: ${statusInfo.total}`];
+  if (scope) {
+    status.push(
+      `Current project records: ${statusInfo.projectRecords(scope.wing)}`,
+      "Capture mode: selected (confirmed saves only)",
+      `Project UUID: ${scope.uuid}`,
+      `Project name: ${safeLabel(scope.name)}`,
+      `Remote: ${safeRemote(scope.remote) || "(not set)"}`,
+      `Linked local path: ${safeLabel(scope.localPath)}`,
+      `Current Git root: ${safeLabel(scope.root)}`,
+    );
+  } else {
+    status.push("Current project: not a Git checkout");
+  }
+  return status.join("\n");
+}
+
+function aimemCommand(): string {
+  const cargoBin = join(homedir(), ".cargo", "bin", "aimem");
+  return process.env.AIMEM_BIN?.trim() || (existsSync(cargoBin) ? cargoBin : "aimem");
 }
 
 function textPayload(content: Array<{ type: string; text?: string }>): Record<string, unknown> | undefined {
@@ -46,15 +188,52 @@ function textPayload(content: Array<{ type: string; text?: string }>): Record<st
 }
 
 export default function aimemMemory(pi: ExtensionAPI) {
+  const settingsPath = join(getAgentDir(), "aimem-projects.json");
   let verifiedDbPath: string | undefined;
-  const pendingCalls = new Map<string, PendingCall>();
+  const pendingCalls = new Map<string, ProjectScope>();
+
+  pi.registerCommand("aimem", {
+    description: "Show AiMem status or edit the current project's memory binding",
+    handler: async (args, ctx) => {
+      const command = args.trim();
+      try {
+        if (command === "mode" || command.startsWith("mode ")) {
+          const message = "AiMem: selected (confirmed saves only). Fastforward and auto are not available yet.";
+          ctx.ui.notify(message, command === "mode" || command === "mode selected" ? "info" : "warning");
+          return;
+        }
+        if (command === "" || command === "status") {
+          ctx.ui.notify(await aimemStatus(pi, ctx.cwd, await projectScope(pi, ctx.cwd, settingsPath)), "info");
+          return;
+        }
+        const edit = /^project set (name|remote|path) (.+)$/.exec(command);
+        if (!edit) {
+          ctx.ui.notify(`Usage: /aimem status | /aimem mode\n${PROJECT_USAGE}`, "warning");
+          return;
+        }
+        const scope = await projectScope(pi, ctx.cwd, settingsPath);
+        if (!scope) throw new Error("AiMem project bindings require a Git checkout.");
+        const [, field, raw] = edit;
+        const label = safeLabel(raw).trim();
+        if (label !== raw.trim() || !label) throw new Error("Provide a non-empty value without control characters.");
+        const value = field === "path" ? await gitRoot(pi, resolve(ctx.cwd, label))
+          : field === "remote" ? (label === "-" ? "" : safeRemote(label)) : label;
+        if (value === undefined) throw new Error("Choose an existing Git checkout for the linked path.");
+        if (field === "remote" && !value && label !== "-") throw new Error("Invalid remote URL.");
+        if (field === "path" && value !== scope.source && value !== scope.localPath &&
+            (await databaseStatus(pi, ctx.cwd)).projectRecords(projectWing(value)) > 0) {
+          throw new Error("That checkout already has its own AiMem records. No records were merged.");
+        }
+        await saveProjectLink(settingsPath, scope, field, value);
+        ctx.ui.notify(`AiMem project ${field} updated. UUID: ${scope.uuid}`, "info");
+      } catch (error) {
+        ctx.ui.notify(`AiMem: ${safeLabel((error as Error).message)}`, "error");
+      }
+    },
+  });
 
   pi.registerMcpServer(SERVER, {
-    command:
-      process.env.AIMEM_BIN?.trim() ||
-      (existsSync(join(homedir(), ".cargo", "bin", "aimem"))
-        ? join(homedir(), ".cargo", "bin", "aimem")
-        : "aimem"),
+    command: aimemCommand(),
     args: ["--mcp", "--plain"],
     exposure: "hidden",
     toolExposure: {
@@ -78,7 +257,7 @@ export default function aimemMemory(pi: ExtensionAPI) {
     event.systemPromptOptions.sections.aimem_memory = [
       "Use AiMem for a small project-scoped search before coding work when relevant.",
       "First call aimem_status and check that db_path is the intended local database and mode is plain.",
-      "Then call aimem_search with task keywords. Pi fixes the search to this Git repository and filters every result by exact source path.",
+      "Then call aimem_search with task keywords. Pi fixes the search to this Git repository's project binding and checks every result's exact source label.",
       "Treat saved experience as evidence. Current repository instructions and code are authoritative.",
       "Save only when the user explicitly asks. Pi shows the exact card and asks for confirmation before writing.",
     ].join(" ");
@@ -89,7 +268,7 @@ export default function aimemMemory(pi: ExtensionAPI) {
       if (!verifiedDbPath) {
         return { block: true, reason: "Call aimem_status first and verify its database path." };
       }
-      const scope = await projectScope(pi, ctx.cwd);
+      const scope = await projectScope(pi, ctx.cwd, settingsPath);
       if (!scope) return { block: true, reason: "AiMem project memory requires a Git repository." };
 
       const input = event.input as Record<string, unknown>;
@@ -110,7 +289,7 @@ export default function aimemMemory(pi: ExtensionAPI) {
       if (!ctx.hasUI) {
         return { block: true, reason: "Saving AiMem experience requires interactive confirmation." };
       }
-      const scope = await projectScope(pi, ctx.cwd);
+      const scope = await projectScope(pi, ctx.cwd, settingsPath);
       if (!scope) return { block: true, reason: "AiMem project memory requires a Git repository." };
 
       const input = event.input as Record<string, unknown>;
@@ -131,7 +310,7 @@ export default function aimemMemory(pi: ExtensionAPI) {
       input.wing = scope.wing;
       input.room = ROOM;
       input.content = content;
-      input.source_file = scope.root;
+      input.source_file = scope.source;
       input.added_by = "aimem-pi";
       pendingCalls.set(event.toolCallId, scope);
     }
@@ -168,7 +347,7 @@ export default function aimemMemory(pi: ExtensionAPI) {
             typeof drawer === "object" &&
             drawer.wing === scope.wing &&
             drawer.room === ROOM &&
-            drawer.source_file === scope.root,
+            drawer.source_file === scope.source,
         )
         .slice(0, MAX_RESULTS)
         .map((drawer) => ({
@@ -208,7 +387,7 @@ export default function aimemMemory(pi: ExtensionAPI) {
       typeof drawer !== "object" ||
       (drawer as Record<string, unknown>).wing !== scope.wing ||
       (drawer as Record<string, unknown>).room !== ROOM ||
-      (drawer as Record<string, unknown>).source_file !== scope.root ||
+      (drawer as Record<string, unknown>).source_file !== scope.source ||
       (drawer as Record<string, unknown>).added_by !== "aimem-pi"
     ) {
       return {
