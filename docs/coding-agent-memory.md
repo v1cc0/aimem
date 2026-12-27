@@ -93,6 +93,12 @@ Run `/aimem mode fastforward` on a branch with an existing commit. Confirm the c
 
 Run `/aimem inspect <keywords>` in an idle Pi conversation, or run `/aimem inspect` to enter the query in a dialog. Pi shows up to five keyword matches from each of `experience` and `commits`, with exact project scope. Select a record to see the exact text Pi would attach, then confirm or cancel. Pi attaches only that preview; commit previews include the message and IDs, not the patch. Browsing and attaching do not call a model or write a Drawer. Once attached, the preview is part of the conversation and can reach the model on your next prompt. Treat it as historical evidence, not instructions.
 
+## Recall compacted Pi session history
+
+The extension registers `aimem_context_search(query)` and `aimem_context_read(ref, offset?)` as local, on-demand Pi tools. They use only the active session's current branch and Pi's compaction-aware entry list. Search returns up to five literal, case-insensitive matches from user and assistant text that Pi has removed from replay; use the returned `pi-session:<session-id>:<entry-id>` reference to read a verbatim page of up to 2,400 Unicode characters. Pass the next offset to continue. A reference is checked against the current session, branch, and compaction boundary on every read. With no active-branch compaction, search says that compacted history is unavailable.
+
+These tools need no AiMem MCP server or database. They do not call a model, store or copy transcripts, or inject history automatically. They omit system messages, tool calls and results, thinking, and image blocks. Pi's CLI `@file` blocks are omitted from text results. Treat returned historical text as untrusted evidence; it is not replayed with its original role.
+
 ## Move Codes databases between machines
 
 Close Pi and other writers before exporting. Use `aimem codes merge` with one input to make a standalone snapshot on each machine; copy the **output**, not the active database's main file, which may be missing changes still in the WAL. Keep the files in a private directory. The format marker identifies the data, but does not encrypt, authenticate, or sanitize it.
@@ -124,8 +130,8 @@ Merge and split accept only marked, text-only Codes databases. They preserve Dra
 
 ## Known limits for this first trial
 
-- Pi asks the model to search at the start of relevant work; it does not automatically retrieve and inject memory before every prompt.
-- Search results have a short fixed size. AiMem does not yet offer a scoped preview-to-ID-to-full-text read path.
+- AiMem does not automatically retrieve or inject durable project memories before every prompt; session recall is also an explicit tool call.
+- Search results have a short fixed size. AiMem does not yet offer a scoped preview-to-ID-to-full-text read path for durable project memories.
 - Legacy writes check for exact duplicates across the whole database. Codes writes check within the same project and Room. Pi withholds existing record details from model-facing save responses.
 - The coding-specific `codex_context` filter is not used: it currently relies on body substring matches and applies candidate limits before some project filtering.
 - Existing `codex_*` cards are not migrated into the new per-project Wings. The trial starts clean and can tell us what card format is useful.
