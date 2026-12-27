@@ -86,8 +86,8 @@ pub(super) fn tool_specs() -> Vec<Value> {
             }),
         ),
         tool_spec(
-            "codex_record_repo",
-            "Record or update a Codex-edited repository profile for future coding context.",
+            "code_record_repo",
+            "Record or update a repository profile for future coding context.",
             json!({
                 "type": "object",
                 "properties": {
@@ -105,7 +105,7 @@ pub(super) fn tool_specs() -> Vec<Value> {
             }),
         ),
         tool_spec(
-            "codex_record_experience",
+            "code_record_experience",
             "Record a compact reusable coding experience card.",
             json!({
                 "type": "object",
@@ -128,8 +128,8 @@ pub(super) fn tool_specs() -> Vec<Value> {
             }),
         ),
         tool_spec(
-            "codex_record_command",
-            "Record a verification or diagnostic command as a reusable Codex experience card.",
+            "code_record_command",
+            "Record a verification or diagnostic command as a reusable coding experience card.",
             json!({
                 "type": "object",
                 "properties": {
@@ -147,7 +147,7 @@ pub(super) fn tool_specs() -> Vec<Value> {
             }),
         ),
         tool_spec(
-            "codex_record_round_summary",
+            "code_record_round_summary",
             "Record a coding-round handoff summary with changed files, tests, and next steps.",
             json!({
                 "type": "object",
@@ -165,19 +165,19 @@ pub(super) fn tool_specs() -> Vec<Value> {
             }),
         ),
         tool_spec(
-            "codex_delete_experience",
-            "Delete a private Codex experience card by drawer ID.",
+            "code_delete_experience",
+            "Delete a private coding experience card by drawer ID.",
             json!({
                 "type": "object",
                 "properties": {
-                    "drawer_id": { "type": "string", "description": "Codex experience drawer ID to remove." }
+                    "drawer_id": { "type": "string", "description": "Coding experience drawer ID to remove." }
                 },
                 "required": ["drawer_id"]
             }),
         ),
         tool_spec(
-            "codex_search_experience",
-            "Search private Codex coding experience cards.",
+            "code_search_experience",
+            "Search private coding experience cards.",
             json!({
                 "type": "object",
                 "properties": {
@@ -191,8 +191,8 @@ pub(super) fn tool_specs() -> Vec<Value> {
             }),
         ),
         tool_spec(
-            "codex_context",
-            "Return repo-prioritized Codex context and relevant coding experiences for a task.",
+            "code_context",
+            "Return repo-prioritized coding context and relevant experiences for a task.",
             json!({
                 "type": "object",
                 "properties": {

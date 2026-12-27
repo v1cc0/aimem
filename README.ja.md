@@ -65,9 +65,9 @@ plain モードではキーワード検索を行い、重複の判定にはテ�
 
 - `aimem_status`, `aimem_list_wings`, `aimem_list_rooms`, `aimem_get_taxonomy`, `aimem_get_aaak_spec`
 - `aimem_search`, `aimem_check_duplicate`, `aimem_add_drawer`, `aimem_delete_drawer`
-- `codex_record_repo`, `codex_record_experience`, `codex_record_command`, `codex_record_round_summary`, `codex_search_experience`, `codex_context`, `codex_delete_experience`
+- `code_record_repo`, `code_record_experience`, `code_record_command`, `code_record_round_summary`, `code_search_experience`, `code_context`, `code_delete_experience`
 
-`codex_*` ツールでは、明示的に渡したリポジトリのメモ、テスト結果、開発で得た知見を保存して検索できます。知見の検索は、どちらの MCP モードでもキーワードのみを使います。`codex_record_repo` は指定したリポジトリの既知のマニフェストや Git メタデータを確認できます。[MCP の動作確認手順](docs/private-codex-mcp-smoke-test.md)
+`code_*` ツールでは、明示的に渡したリポジトリのメモ、テスト結果、開発で得た知見を保存して検索できます。知見の検索は、どちらの MCP モードでもキーワードのみを使います。`code_record_repo` は指定したリポジトリの既知のマニフェストや Git メタデータを確認できます。[MCP の動作確認手順](docs/private-code-mcp-smoke-test.md)
 
 ## 検索と埋め込み
 

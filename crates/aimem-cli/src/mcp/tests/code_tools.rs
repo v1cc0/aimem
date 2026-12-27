@@ -4,12 +4,12 @@ use super::*;
 use crate::mcp::codex::{CODEX_EXPERIENCE_WING, CODEX_INCIDENT_WING};
 
 #[tokio::test]
-async fn codex_record_repo_upserts_profile() {
+async fn code_record_repo_upserts_profile() {
     let state = test_state().await;
 
     let first = call_tool(
         &state,
-        "codex_record_repo",
+        "code_record_repo",
         json!({
             "repo_path": "/tmp/demo",
             "repo_name": "demo",
@@ -20,7 +20,7 @@ async fn codex_record_repo_upserts_profile() {
     .await;
     let second = call_tool(
         &state,
-        "codex_record_repo",
+        "code_record_repo",
         json!({
             "repo_path": "/tmp/demo",
             "repo_name": "demo",
@@ -42,7 +42,7 @@ async fn codex_record_repo_upserts_profile() {
 }
 
 #[tokio::test]
-async fn codex_record_repo_detects_conservative_repo_profile() {
+async fn code_record_repo_detects_conservative_repo_profile() {
     let state = test_state().await;
     let temp = tempfile::tempdir().expect("failed to create temp dir");
     let root = temp.path().join("repo");
@@ -62,7 +62,7 @@ async fn codex_record_repo_detects_conservative_repo_profile() {
 
     let parsed = call_tool(
         &state,
-        "codex_record_repo",
+        "code_record_repo",
         json!({ "repo_path": root.join("src").display().to_string() }),
     )
     .await;
@@ -76,13 +76,13 @@ async fn codex_record_repo_detects_conservative_repo_profile() {
     assert!(content.contains("test_commands:\n  - cargo test"));
 }
 #[tokio::test]
-async fn rag_mode_keeps_codex_record_and_search_keyword_only() {
+async fn rag_mode_keeps_code_record_and_search_keyword_only() {
     let mut state = test_state().await;
     state.mode = Mode::Rag;
 
     let recorded = call_tool(
         &state,
-        "codex_record_experience",
+        "code_record_experience",
         json!({
             "repo_path": "/tmp/aimem",
             "repo_name": "aimem",
@@ -103,7 +103,7 @@ async fn rag_mode_keeps_codex_record_and_search_keyword_only() {
 
     let found = call_tool(
         &state,
-        "codex_search_experience",
+        "code_search_experience",
         json!({
             "query": "Turso fts feature",
             "repo_path": "/tmp/aimem",
@@ -125,7 +125,7 @@ async fn rag_mode_keeps_codex_record_and_search_keyword_only() {
 }
 
 #[tokio::test]
-async fn codex_record_experience_deduplicates_by_stable_fingerprint() {
+async fn code_record_experience_deduplicates_by_stable_fingerprint() {
     let state = test_state().await;
     let args = json!({
         "repo_path": "/tmp/aimem",
@@ -136,8 +136,8 @@ async fn codex_record_experience_deduplicates_by_stable_fingerprint() {
         "outcome": "First write wins."
     });
 
-    let first = call_tool(&state, "codex_record_experience", args.clone()).await;
-    let second = call_tool(&state, "codex_record_experience", args).await;
+    let first = call_tool(&state, "code_record_experience", args.clone()).await;
+    let second = call_tool(&state, "code_record_experience", args).await;
 
     assert_eq!(first["recorded"], true);
     assert_eq!(second["recorded"], false);
@@ -146,12 +146,12 @@ async fn codex_record_experience_deduplicates_by_stable_fingerprint() {
     assert_eq!(state.db.drawer_count().await.expect("drawer count"), 1);
 }
 #[tokio::test]
-async fn codex_context_returns_profile_and_relevant_experience() {
+async fn code_context_returns_profile_and_relevant_experience() {
     let state = test_state().await;
 
     call_tool(
         &state,
-        "codex_record_repo",
+        "code_record_repo",
         json!({
             "repo_path": "/tmp/context-demo",
             "repo_name": "context-demo",
@@ -162,7 +162,7 @@ async fn codex_context_returns_profile_and_relevant_experience() {
     .await;
     call_tool(
         &state,
-        "codex_record_experience",
+        "code_record_experience",
         json!({
             "repo_path": "/tmp/context-demo",
             "language": "rust",
@@ -176,7 +176,7 @@ async fn codex_context_returns_profile_and_relevant_experience() {
 
     let context = call_tool(
         &state,
-        "codex_context",
+        "code_context",
         json!({
             "repo_path": "/tmp/context-demo",
             "task": "MCP regression tests",
@@ -199,12 +199,12 @@ async fn codex_context_returns_profile_and_relevant_experience() {
 }
 
 #[tokio::test]
-async fn codex_record_command_is_searchable() {
+async fn code_record_command_is_searchable() {
     let state = test_state().await;
 
     let recorded = call_tool(
         &state,
-        "codex_record_command",
+        "code_record_command",
         json!({
             "repo_path": "/tmp/aimem",
             "language": "rust",
@@ -229,7 +229,7 @@ async fn codex_record_command_is_searchable() {
 
     let found = call_tool(
         &state,
-        "codex_search_experience",
+        "code_search_experience",
         json!({
             "query": "cargo test aimem mcp",
             "repo_path": "/tmp/aimem",
@@ -242,11 +242,11 @@ async fn codex_record_command_is_searchable() {
 }
 
 #[tokio::test]
-async fn codex_record_command_preserves_explicit_commands_and_details() {
+async fn code_record_command_preserves_explicit_commands_and_details() {
     let state = test_state().await;
     let recorded = call_tool(
         &state,
-        "codex_record_command",
+        "code_record_command",
         json!({
             "repo_path": "/tmp/aimem",
             "command": "cargo test",
@@ -264,12 +264,12 @@ async fn codex_record_command_preserves_explicit_commands_and_details() {
 }
 
 #[tokio::test]
-async fn codex_record_round_summary_is_searchable() {
+async fn code_record_round_summary_is_searchable() {
     let state = test_state().await;
 
     let recorded = call_tool(
         &state,
-        "codex_record_round_summary",
+        "code_record_round_summary",
         json!({
             "repo_path": "/tmp/aimem",
             "language": "rust",
@@ -291,7 +291,7 @@ async fn codex_record_round_summary_is_searchable() {
 
     let found = call_tool(
         &state,
-        "codex_search_experience",
+        "code_search_experience",
         json!({
             "query": "private MCP command round summary",
             "repo_path": "/tmp/aimem",
@@ -304,7 +304,7 @@ async fn codex_record_round_summary_is_searchable() {
 }
 
 #[tokio::test]
-async fn codex_command_fingerprint_skips_replay_but_records_changed_result() {
+async fn code_command_fingerprint_skips_replay_but_records_changed_result() {
     let state = test_state().await;
     let base = json!({
         "repo_path": "/tmp/aimem",
@@ -321,9 +321,9 @@ async fn codex_command_fingerprint_skips_replay_but_records_changed_result() {
         "result": "failed"
     });
 
-    let first = call_tool(&state, "codex_record_command", base.clone()).await;
-    let replay = call_tool(&state, "codex_record_command", base).await;
-    let changed = call_tool(&state, "codex_record_command", changed).await;
+    let first = call_tool(&state, "code_record_command", base.clone()).await;
+    let replay = call_tool(&state, "code_record_command", base).await;
+    let changed = call_tool(&state, "code_record_command", changed).await;
 
     assert_eq!(first["recorded"], true);
     assert_eq!(replay["recorded"], false);
@@ -334,7 +334,7 @@ async fn codex_command_fingerprint_skips_replay_but_records_changed_result() {
 }
 
 #[tokio::test]
-async fn codex_round_summary_fingerprint_skips_replay_but_records_changed_summary() {
+async fn code_round_summary_fingerprint_skips_replay_but_records_changed_summary() {
     let state = test_state().await;
     let base = json!({
         "repo_path": "/tmp/aimem",
@@ -349,9 +349,9 @@ async fn codex_round_summary_fingerprint_skips_replay_but_records_changed_summar
         "commands": ["cargo test -p aimem-mcp"]
     });
 
-    let first = call_tool(&state, "codex_record_round_summary", base.clone()).await;
-    let replay = call_tool(&state, "codex_record_round_summary", base).await;
-    let changed = call_tool(&state, "codex_record_round_summary", changed).await;
+    let first = call_tool(&state, "code_record_round_summary", base.clone()).await;
+    let replay = call_tool(&state, "code_record_round_summary", base).await;
+    let changed = call_tool(&state, "code_record_round_summary", changed).await;
 
     assert_eq!(first["recorded"], true);
     assert_eq!(replay["recorded"], false);
@@ -361,12 +361,12 @@ async fn codex_round_summary_fingerprint_skips_replay_but_records_changed_summar
     assert_eq!(state.db.drawer_count().await.expect("drawer count"), 2);
 }
 #[tokio::test]
-async fn codex_context_ranks_same_repo_and_incidents_first() {
+async fn code_context_ranks_same_repo_and_incidents_first() {
     let state = test_state().await;
 
     call_tool(
         &state,
-        "codex_record_repo",
+        "code_record_repo",
         json!({
             "repo_path": "/tmp/ranked",
             "repo_name": "ranked",
@@ -377,7 +377,7 @@ async fn codex_context_ranks_same_repo_and_incidents_first() {
     .await;
     call_tool(
         &state,
-        "codex_record_experience",
+        "code_record_experience",
         json!({
             "repo_path": "/tmp/other",
             "language": "rust",
@@ -389,7 +389,7 @@ async fn codex_context_ranks_same_repo_and_incidents_first() {
     .await;
     call_tool(
         &state,
-        "codex_record_experience",
+        "code_record_experience",
         json!({
             "repo_path": "/tmp/ranked",
             "language": "rust",
@@ -401,7 +401,7 @@ async fn codex_context_ranks_same_repo_and_incidents_first() {
     .await;
     call_tool(
         &state,
-        "codex_record_experience",
+        "code_record_experience",
         json!({
             "repo_path": "/tmp/ranked",
             "language": "rust",
@@ -414,7 +414,7 @@ async fn codex_context_ranks_same_repo_and_incidents_first() {
 
     let context = call_tool(
         &state,
-        "codex_context",
+        "code_context",
         json!({
             "repo_path": "/tmp/ranked",
             "task": "MCP ranking regression tests",
@@ -443,16 +443,16 @@ async fn codex_context_ranks_same_repo_and_incidents_first() {
 }
 
 #[tokio::test]
-async fn codex_delete_experience_removes_card() {
+async fn code_delete_experience_removes_card() {
     let state = test_state().await;
 
     let recorded = call_tool(
         &state,
-        "codex_record_experience",
+        "code_record_experience",
         json!({
             "repo_path": "/tmp/delete-demo",
             "kind": "testing",
-            "problem": "Temporary Codex memory needs cleanup.",
+            "problem": "Temporary code experience card needs cleanup.",
             "solution": "Delete it by drawer ID."
         }),
     )
@@ -461,7 +461,7 @@ async fn codex_delete_experience_removes_card() {
 
     let deleted = call_tool(
         &state,
-        "codex_delete_experience",
+        "code_delete_experience",
         json!({ "drawer_id": drawer_id }),
     )
     .await;

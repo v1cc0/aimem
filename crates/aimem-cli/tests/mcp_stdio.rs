@@ -64,7 +64,7 @@ fn mcp_defaults_to_plain_and_uses_the_cli_database_over_stdio() -> anyhow::Resul
             json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
             tool_call(
                 3,
-                "codex_record_experience",
+                "code_record_experience",
                 json!({
                     "repo_path": "./test-repo", "kind": "testing",
                     "problem": "Check MCP startup.", "solution": "Start aimem with --mcp."
@@ -84,7 +84,7 @@ fn mcp_defaults_to_plain_and_uses_the_cli_database_over_stdio() -> anyhow::Resul
     assert!(
         tools
             .iter()
-            .any(|tool| tool["name"] == "codex_record_experience")
+            .any(|tool| tool["name"] == "code_record_experience")
     );
     let recorded = tool_payload(&responses[2])?;
     assert_eq!(recorded["recorded"], true);

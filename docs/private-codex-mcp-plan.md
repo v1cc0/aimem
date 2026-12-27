@@ -1,6 +1,6 @@
 # Private Codex MCP Plan
 
-This plan describes the original standalone server. Run the current server with `aimem --mcp` and see the [smoke test](private-codex-mcp-smoke-test.md) for current examples.
+This historical plan describes the original standalone server and its proposed tool names. Run the current server with `aimem --mcp` and see the [smoke test](private-code-mcp-smoke-test.md) for examples using the current `code_*` names.
 
 ## Goal
 

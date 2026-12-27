@@ -65,9 +65,9 @@ plain 模式使用关键词搜索，只检查文本完全相同的重复项。�
 
 - `aimem_status`, `aimem_list_wings`, `aimem_list_rooms`, `aimem_get_taxonomy`, `aimem_get_aaak_spec`
 - `aimem_search`, `aimem_check_duplicate`, `aimem_add_drawer`, `aimem_delete_drawer`
-- `codex_record_repo`, `codex_record_experience`, `codex_record_command`, `codex_record_round_summary`, `codex_search_experience`, `codex_context`, `codex_delete_experience`
+- `code_record_repo`, `code_record_experience`, `code_record_command`, `code_record_round_summary`, `code_search_experience`, `code_context`, `code_delete_experience`
 
-`codex_*` 工具用于存取你主动提交的仓库笔记、测试结果和开发经验。在两种 MCP 模式下，经验检索都只用关键词。`codex_record_repo` 可以查看指定仓库内已知的项目清单文件和 Git 元数据。[MCP 冒烟测试](docs/private-codex-mcp-smoke-test.md)
+`code_*` 工具用于存取你主动提交的仓库笔记、测试结果和开发经验。在两种 MCP 模式下，经验检索都只用关键词。`code_record_repo` 可以查看指定仓库内已知的项目清单文件和 Git 元数据。[MCP 冒烟测试](docs/private-code-mcp-smoke-test.md)
 
 ## 搜索和向量模型
 

@@ -7,8 +7,8 @@ use anyhow::{Context, Result};
 use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 
+mod code_tools;
 mod codex;
-mod codex_tools;
 mod memory_tools;
 mod tool_specs;
 
@@ -231,14 +231,14 @@ async fn handle_tool_call(state: &ServerState, req_id: Value, params: Option<Val
             };
             state.tool_delete_drawer(drawer_id).await
         }
-        "codex_record_repo" if state.codes => {
+        "code_record_repo" if state.codes => {
             return error_response(
                 req_id,
                 -32000,
                 "Codes accepts only Pi portable Drawer writes",
             );
         }
-        "codex_record_experience" | "codex_record_command" | "codex_record_round_summary"
+        "code_record_experience" | "code_record_command" | "code_record_round_summary"
             if state.codes =>
         {
             return error_response(
@@ -247,25 +247,25 @@ async fn handle_tool_call(state: &ServerState, req_id: Value, params: Option<Val
                 "Codes accepts only Pi portable Drawer writes",
             );
         }
-        "codex_record_repo" => state.tool_codex_record_repo(&arguments).await,
-        "codex_record_experience" => state.tool_codex_record_experience(&arguments).await,
-        "codex_record_command" => state.tool_codex_record_command(arguments).await,
-        "codex_record_round_summary" => state.tool_codex_record_round_summary(arguments).await,
-        "codex_delete_experience" => {
+        "code_record_repo" => state.tool_code_record_repo(&arguments).await,
+        "code_record_experience" => state.tool_code_record_experience(&arguments).await,
+        "code_record_command" => state.tool_code_record_command(arguments).await,
+        "code_record_round_summary" => state.tool_code_record_round_summary(arguments).await,
+        "code_delete_experience" => {
             let drawer_id = match arguments.get("drawer_id").and_then(Value::as_str) {
                 Some(drawer_id) if !drawer_id.is_empty() => drawer_id,
                 _ => {
                     return error_response(
                         req_id,
                         -32602,
-                        "codex_delete_experience requires `drawer_id`",
+                        "code_delete_experience requires `drawer_id`",
                     );
                 }
             };
-            state.tool_codex_delete_experience(drawer_id).await
+            state.tool_code_delete_experience(drawer_id).await
         }
-        "codex_search_experience" => state.tool_codex_search_experience(&arguments).await,
-        "codex_context" => state.tool_codex_context(&arguments).await,
+        "code_search_experience" => state.tool_code_search_experience(&arguments).await,
+        "code_context" => state.tool_code_context(&arguments).await,
         _ => return error_response(req_id, -32601, &format!("Unknown tool: {tool_name}")),
     };
 

@@ -8,7 +8,7 @@ use super::memory_tools::drawer_to_json;
 use super::{ServerState, positive_usize, required_str};
 
 impl ServerState {
-    pub(super) async fn tool_codex_delete_experience(&self, drawer_id: &str) -> Result<Value> {
+    pub(super) async fn tool_code_delete_experience(&self, drawer_id: &str) -> Result<Value> {
         let deleted = self.db.delete_drawer(drawer_id).await?;
         Ok(json!({
             "deleted": deleted,
@@ -17,7 +17,7 @@ impl ServerState {
         }))
     }
 
-    pub(super) async fn tool_codex_record_repo(
+    pub(super) async fn tool_code_record_repo(
         &self,
         arguments: &Map<String, Value>,
     ) -> Result<Value> {
@@ -53,7 +53,7 @@ impl ServerState {
         }))
     }
 
-    pub(super) async fn tool_codex_record_experience(
+    pub(super) async fn tool_code_record_experience(
         &self,
         arguments: &Map<String, Value>,
     ) -> Result<Value> {
@@ -113,7 +113,7 @@ impl ServerState {
         }))
     }
 
-    pub(super) async fn tool_codex_record_command(
+    pub(super) async fn tool_code_record_command(
         &self,
         mut arguments: Map<String, Value>,
     ) -> Result<Value> {
@@ -155,10 +155,10 @@ impl ServerState {
             arguments.insert("details".to_string(), Value::String(details));
         }
 
-        self.tool_codex_record_experience(&arguments).await
+        self.tool_code_record_experience(&arguments).await
     }
 
-    pub(super) async fn tool_codex_record_round_summary(
+    pub(super) async fn tool_code_record_round_summary(
         &self,
         mut arguments: Map<String, Value>,
     ) -> Result<Value> {
@@ -183,14 +183,14 @@ impl ServerState {
         arguments.insert("solution".to_string(), Value::String(summary.clone()));
         arguments.insert("outcome".to_string(), Value::String(summary));
 
-        let mut response = self.tool_codex_record_experience(&arguments).await?;
+        let mut response = self.tool_code_record_experience(&arguments).await?;
         if let Some(object) = response.as_object_mut() {
             object.insert("repo_path".to_string(), Value::String(repo_path));
         }
         Ok(response)
     }
 
-    pub(super) async fn tool_codex_search_experience(
+    pub(super) async fn tool_code_search_experience(
         &self,
         arguments: &Map<String, Value>,
     ) -> Result<Value> {
@@ -213,7 +213,7 @@ impl ServerState {
         }))
     }
 
-    pub(super) async fn tool_codex_context(&self, arguments: &Map<String, Value>) -> Result<Value> {
+    pub(super) async fn tool_code_context(&self, arguments: &Map<String, Value>) -> Result<Value> {
         let repo_path = required_str(arguments, "repo_path")?;
         let task = arguments
             .get("task")

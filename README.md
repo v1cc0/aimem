@@ -65,9 +65,9 @@ If your client still launches `aimem-mcp`, change the command to `aimem` and use
 
 - `aimem_status`, `aimem_list_wings`, `aimem_list_rooms`, `aimem_get_taxonomy`, `aimem_get_aaak_spec`
 - `aimem_search`, `aimem_check_duplicate`, `aimem_add_drawer`, `aimem_delete_drawer`
-- `codex_record_repo`, `codex_record_experience`, `codex_record_command`, `codex_record_round_summary`, `codex_search_experience`, `codex_context`, `codex_delete_experience`
+- `code_record_repo`, `code_record_experience`, `code_record_command`, `code_record_round_summary`, `code_search_experience`, `code_context`, `code_delete_experience`
 
-The `codex_*` tools store and retrieve records you submit explicitly, such as repository notes, test results, and lessons learned. Experience lookup uses keywords only, regardless of MCP mode. `codex_record_repo` can inspect known manifests and Git metadata for the supplied repository. [MCP smoke test](docs/private-codex-mcp-smoke-test.md)
+The `code_*` tools store and retrieve records you submit explicitly, such as repository notes, test results, and lessons learned. Experience lookup uses keywords only, regardless of MCP mode. `code_record_repo` can inspect known manifests and Git metadata for the supplied repository. [MCP smoke test](docs/private-code-mcp-smoke-test.md)
 
 ## Search and embeddings
 

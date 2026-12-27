@@ -2,7 +2,7 @@ use super::*;
 use aimem_core::{ContentPart, Drawer, db::DbError, embedder::EmbedError, search::SearchError};
 use std::{future::Future, pin::Pin};
 
-mod codex;
+mod code_tools;
 
 struct TestEmbedder {
     fail: bool,
@@ -110,7 +110,7 @@ async fn initialize_returns_capabilities() {
 }
 
 #[tokio::test]
-async fn tools_list_exposes_read_and_write_tools() {
+async fn tools_list_exposes_current_names_and_rejects_old_code_names() {
     let state = test_state().await;
     let request = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {} });
     let response = handle_request(&state, request)
@@ -129,13 +129,39 @@ async fn tools_list_exposes_read_and_write_tools() {
     assert!(names.contains(&"aimem_check_duplicate"));
     assert!(names.contains(&"aimem_add_drawer"));
     assert!(names.contains(&"aimem_delete_drawer"));
-    assert!(names.contains(&"codex_record_repo"));
-    assert!(names.contains(&"codex_record_experience"));
-    assert!(names.contains(&"codex_record_command"));
-    assert!(names.contains(&"codex_record_round_summary"));
-    assert!(names.contains(&"codex_delete_experience"));
-    assert!(names.contains(&"codex_search_experience"));
-    assert!(names.contains(&"codex_context"));
+    let mut code_names: Vec<_> = names
+        .into_iter()
+        .filter(|name| !name.starts_with("aimem_"))
+        .collect();
+    code_names.sort_unstable();
+    assert_eq!(
+        code_names,
+        [
+            "code_context",
+            "code_delete_experience",
+            "code_record_command",
+            "code_record_experience",
+            "code_record_repo",
+            "code_record_round_summary",
+            "code_search_experience",
+        ]
+    );
+
+    for name in code_names {
+        let old_name = name.replacen("code_", "codex_", 1);
+        let request = json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": old_name, "arguments": {}}
+        });
+        let response = handle_request(&state, request)
+            .await
+            .expect("missing response");
+        assert_eq!(response["error"]["code"], -32601);
+        assert_eq!(
+            response["error"]["message"],
+            format!("Unknown tool: {old_name}")
+        );
+    }
 }
 
 #[tokio::test]

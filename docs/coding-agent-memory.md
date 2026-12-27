@@ -133,8 +133,8 @@ Merge and split accept only marked, text-only Codes databases. They preserve Dra
 - AiMem does not automatically retrieve or inject durable project memories before every prompt; session recall is also an explicit tool call.
 - Search results have a short fixed size. AiMem does not yet offer a scoped preview-to-ID-to-full-text read path for durable project memories.
 - Legacy writes check for exact duplicates across the whole database. Codes writes check within the same project and Room. Pi withholds existing record details from model-facing save responses.
-- The coding-specific `codex_context` filter is not used: it currently relies on body substring matches and applies candidate limits before some project filtering.
-- Existing `codex_*` cards are not migrated into the new per-project Wings. The trial starts clean and can tell us what card format is useful.
+- The coding-specific `code_context` filter is not used: it currently relies on body substring matches and applies candidate limits before some project filtering.
+- Existing coding experience cards are not migrated into the new per-project Wings. The trial starts clean and can tell us what card format is useful.
 - This is a local single-user workflow. Wing and source labels organize a database; they are not access controls.
 
 ## Next steps after daily use

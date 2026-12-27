@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Breaking changes
+
+- Renamed the seven coding-experience MCP tools from `codex_*` to `code_*`, keeping the suffixes unchanged. Update direct tool calls and client allowlists; the old names are not aliases. Arguments, results, and stored records are unchanged, so no database migration is needed.
+
 ## [0.6.0] - 2026-12-23
 
 ### BREAKING CHANGES — compatibility notice for upgrades from before 0.5.5
