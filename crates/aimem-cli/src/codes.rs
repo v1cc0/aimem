@@ -106,6 +106,10 @@ pub(crate) fn portable_source(s: &str) -> Option<(&str, String)> {
     Some((uuid, format!("pi_{}", uuid.replace('-', ""))))
 }
 
+pub(crate) fn is_portable_room(room: &str) -> bool {
+    matches!(room, "experience" | "commits")
+}
+
 async fn portable_drawers(path: &Path) -> Result<Vec<Drawer>> {
     let db = open_read_only(path).await?;
     let conn = db.connect()?;
@@ -128,7 +132,7 @@ async fn portable_drawers(path: &Path) -> Result<Vec<Drawer>> {
             anyhow::anyhow!("Codes transfer requires Pi portable source_file labels")
         })?;
         let room = text(2)?;
-        if text(1)? != wing || !matches!(room.as_str(), "experience" | "commits") {
+        if text(1)? != wing || !is_portable_room(&room) {
             bail!("Codes transfer requires a Pi portable experience/commits Drawer");
         }
         if text(4)? != "[]" {
@@ -325,13 +329,18 @@ mod tests {
         )
         .with_source_file(format!("aimem-project:{uuid}"))
         .with_filed_at("2026-01-01T00:00:00Z");
+        let mut commit = drawer.clone();
+        commit.id = "record-two".into();
+        commit.room = "commits".into();
         db.insert_drawer(&drawer, None).await?;
+        db.insert_drawer(&commit, None).await?;
         drop(db);
         let output = dir.path().join("split.db");
         transfer(&output, &[input.clone()], Some(uuid)).await?;
         let copied = portable_drawers(&output).await?;
-        assert_eq!(copied.len(), 1);
-        assert!(exact(&copied[0], &drawer));
+        assert_eq!(copied.len(), 2);
+        assert!(copied.iter().any(|copy| exact(copy, &drawer)));
+        assert!(copied.iter().any(|copy| exact(copy, &commit)));
         assert!(
             transfer(&output, std::slice::from_ref(&input), Some(uuid))
                 .await
@@ -361,6 +370,32 @@ mod tests {
             .is_err()
         );
         assert!(!rejected.exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn transfer_rejects_nonportable_room_and_mismatched_wing() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let uuid = "11111111-1111-0111-8111-111111111111";
+        let wing = "pi_11111111111101118111111111111111";
+        let output = dir.path().join("output.db");
+        for (wing, room) in [
+            (wing, "other"),
+            ("pi_22222222222222222222222222222222", "experience"),
+        ] {
+            let input = dir.path().join(format!("{room}.db"));
+            let drawer = Drawer::new("record-one", wing, room, "content", "aimem-pi")
+                .with_source_file(format!("aimem-project:{uuid}"));
+            publish(&input, [&drawer]).await?;
+
+            let err = transfer(&output, &[input], Some(uuid)).await.unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "Codes transfer requires a Pi portable experience/commits Drawer",
+                "{wing}/{room}"
+            );
+            assert!(!output.exists());
+        }
         Ok(())
     }
 

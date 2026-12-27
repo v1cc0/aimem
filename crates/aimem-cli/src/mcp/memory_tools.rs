@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use serde_json::{Value, json};
 
-use super::{Mode, ServerState};
+use super::{Mode, ServerState, slugish};
 
 const AIMEM_PROTOCOL: &str = "IMPORTANT — AiMem Memory Protocol:\n1. ON WAKE-UP: Call aimem_status to load the AiMem overview + AAAK spec.\n2. BEFORE RESPONDING about any person, project, or past event: call aimem_search FIRST. Never guess — verify.\n3. IF UNSURE about a fact: say 'let me check' and query AiMem. Wrong is worse than slow.\n4. STORAGE is not memory; storage + retrieval protocol is memory.";
 
@@ -175,7 +175,7 @@ impl ServerState {
             let source = source_file.context("Codes writes require a Pi project source label")?;
             let (_, expected_wing) = crate::codes::portable_source(source)
                 .context("Codes writes require a Pi portable source label")?;
-            if wing != expected_wing || !matches!(room, "experience" | "commits") {
+            if wing != expected_wing || !crate::codes::is_portable_room(room) {
                 anyhow::bail!("Codes writes require a matching portable Wing and Room");
             }
             let existing = self
@@ -418,18 +418,6 @@ fn drawer_id(
     format!("drawer_{}_{}_{digest:x}", slugish(wing), slugish(room),)
 }
 
-fn slugish(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-        } else {
-            out.push('_');
-        }
-    }
-    out.trim_matches('_').to_string()
-}
-
 fn counts_vec_to_map(items: Vec<(String, i64)>) -> BTreeMap<String, i64> {
     items.into_iter().collect()
 }
@@ -449,5 +437,24 @@ fn value_to_string(value: turso::Value) -> String {
         turso::Value::Text(text) => text,
         turso::Value::Null => String::new(),
         other => format!("{other:?}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drawer_id;
+
+    #[test]
+    fn drawer_id_preserves_slug_and_digest() {
+        assert_eq!(
+            drawer_id(
+                "_A-é--B_",
+                "中文",
+                "keep full content",
+                Some("README.md"),
+                "2026-01-01T00:00:00Z",
+            ),
+            "drawer_a____b__ca501704125359fa4b3416943cd6b173"
+        );
     }
 }

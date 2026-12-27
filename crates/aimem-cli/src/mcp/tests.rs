@@ -97,6 +97,66 @@ async fn call_tool(state: &ServerState, name: &str, arguments: Value) -> Value {
     serde_json::from_str(payload).expect("payload should be JSON")
 }
 
+#[test]
+fn slugish_preserves_interior_underscores_and_allows_empty_output() {
+    assert_eq!(slugish("_A-é--B_"), "a____b");
+    assert_eq!(slugish("中文"), "");
+    assert_eq!(slugish("123"), "123");
+}
+
+#[test]
+fn codex_experience_id_preserves_slug_and_digest() {
+    let arguments = json!({ "problem": "Problem", "solution": "Solution" });
+    assert_eq!(
+        codex::codex_experience_id("_A-é--B_", "/tmp/demo", arguments.as_object().unwrap()),
+        "codex_a____b_cd28417c51448a69a6ee41e3"
+    );
+}
+
+#[tokio::test]
+async fn codes_add_drawer_checks_portable_wing_and_room_before_scoped_dedup() -> Result<()> {
+    let mut state = test_state().await;
+    state.codes = true;
+    let source = "aimem-project:11111111-1111-0111-8111-111111111111";
+    let wing = "pi_11111111111101118111111111111111";
+    let other_wing = "pi_22222222222222222222222222222222";
+    let content = "same content";
+
+    for room in ["experience", "commits"] {
+        let added = state
+            .tool_add_drawer(wing, room, content, Some(source), None)
+            .await?;
+        assert_eq!(added["added"], true);
+        let duplicate = state
+            .tool_add_drawer(wing, room, content, Some(source), None)
+            .await?;
+        assert_eq!(duplicate["duplicate"], true);
+    }
+    for (wing, room) in [(wing, "other"), (other_wing, "experience")] {
+        let err = state
+            .tool_add_drawer(wing, room, content, Some(source), None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Codes writes require a matching portable Wing and Room",
+            "{wing}/{room}"
+        );
+    }
+    let other_project = state
+        .tool_add_drawer(
+            other_wing,
+            "experience",
+            content,
+            Some("aimem-project:22222222-2222-2222-2222-222222222222"),
+            None,
+        )
+        .await?;
+    assert_eq!(other_project["added"], true);
+    assert_eq!(state.db.drawer_count().await?, 3);
+    Ok(())
+}
+
 #[tokio::test]
 async fn initialize_returns_capabilities() {
     let state = test_state().await;

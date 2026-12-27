@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use aimem_core::Drawer;
 use serde_json::{Map, Value};
 
+use super::slugish;
+
 pub(crate) const CODEX_REPO_WING: &str = "codex_repo";
 pub(crate) const CODEX_EXPERIENCE_WING: &str = "codex_experience";
 pub(crate) const CODEX_INCIDENT_WING: &str = "codex_incident";
@@ -288,7 +290,7 @@ pub(crate) fn codex_experience_id(
     let digest = md5::compute(fingerprint.as_bytes());
     format!(
         "codex_{}_{}",
-        codex_slugish(kind),
+        slugish(kind),
         hex_prefix(&format!("{digest:x}"), 24)
     )
 }
@@ -415,16 +417,4 @@ fn redact_secretish_line(line: &str) -> String {
         return "<redacted secret-like line>".to_string();
     }
     line.to_string()
-}
-
-fn codex_slugish(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-        } else {
-            out.push('_');
-        }
-    }
-    out.trim_matches('_').to_string()
 }

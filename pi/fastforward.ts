@@ -19,12 +19,8 @@ const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--ignore-submodules=none"];
 const HISTORY_ERROR = "Fastforward cannot verify the cursor on the pinned branch's first-parent history. No commits were captured.";
 
-function absolutePath(value: unknown): value is string {
-  return isAbsolutePath(value);
-}
-
 export function isCapture(value: unknown): value is Capture {
-  if (!object(value) || !absolutePath(value.root) || !absolutePath(value.db) ||
+  if (!object(value) || !isAbsolutePath(value.root) || !isAbsolutePath(value.db) ||
       typeof value.head !== "string" || !SHA.test(value.head) || typeof value.ref !== "string") return false;
   const ref = value.ref;
   return ref.startsWith("refs/heads/") && !ref.includes("..") && !ref.includes("@{") && !ref.endsWith(".") &&
@@ -47,27 +43,19 @@ function git(root: string, args: string[], maxBuffer: number, failure: string, o
     root, GIT_TIMEOUT, maxBuffer, failure, { env: gitEnv(), omitLarge });
 }
 
-function text(data: Buffer | undefined): string | undefined {
-  return utf8Text(data);
-}
-
 async function checkoutRoot(root: string): Promise<string> {
   const failure = "Fastforward requires the pinned Git checkout root.";
-  if (!absolutePath(root)) throw new Error(failure);
+  if (!isAbsolutePath(root)) throw new Error(failure);
   const canonical = await realpath(root).catch(() => { throw new Error(failure); });
-  if (text(await git(canonical, ["rev-parse", "--show-toplevel"], 16 * 1024, failure))?.replace(/\n$/, "") !== canonical) {
+  if (utf8Text(await git(canonical, ["rev-parse", "--show-toplevel"], 16 * 1024, failure))?.replace(/\n$/, "") !== canonical) {
     throw new Error(failure);
   }
   return canonical;
 }
 
-async function checkDatabase(db: string) {
-  await checkLocalDatabase(db, "Fastforward");
-}
-
 async function branchHead(root: string, ref: string, failure: string): Promise<string> {
-  const head = text(await git(root, ["show-ref", "--verify", "--hash", "--", ref], 4096, failure))?.trim();
-  if (!head || !SHA.test(head) || text(await git(root, ["cat-file", "-t", head], 4096, failure))?.trim() !== "commit") {
+  const head = utf8Text(await git(root, ["show-ref", "--verify", "--hash", "--", ref], 4096, failure))?.trim();
+  if (!head || !SHA.test(head) || utf8Text(await git(root, ["cat-file", "-t", head], 4096, failure))?.trim() !== "commit") {
     throw new Error(failure);
   }
   return head;
@@ -75,9 +63,9 @@ async function branchHead(root: string, ref: string, failure: string): Promise<s
 
 export async function startCapture(root: string, db: string): Promise<Capture> {
   root = await checkoutRoot(root);
-  await checkDatabase(db);
+  await checkLocalDatabase(db, "Fastforward");
   const failure = "Fastforward requires an attached local Git branch with a commit.";
-  const ref = text(await git(root, ["symbolic-ref", "--quiet", "--no-recurse", "HEAD"], 4096, failure))?.trim() ?? "";
+  const ref = utf8Text(await git(root, ["symbolic-ref", "--quiet", "--no-recurse", "HEAD"], 4096, failure))?.trim() ?? "";
   if (!ref.startsWith("refs/heads/")) throw new Error(failure);
   const head = await branchHead(root, ref, failure);
   await git(root, [`--attr-source=${head}`, "rev-parse", "--is-inside-work-tree"], 4096,
@@ -91,7 +79,7 @@ const UNSAFE_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cf}]
 
 function safeText(data: Buffer | undefined, label: string): string {
   if (!data) return `[${label} omitted: over byte limit]`;
-  const value = text(data);
+  const value = utf8Text(data);
   if (value === undefined || UNSAFE_TEXT.test(value)) return `[${label} omitted: not safe UTF-8 text]`;
   if (SECRET_TEXT.test(value)) return `[${label} omitted: possible secret]`;
   return value.replace(/\n+$/, "") || `(no ${label.toLowerCase()})`;
@@ -103,7 +91,7 @@ async function commitRecord(root: string, sha: string, parents: string[], scope:
     MAX_MESSAGE, failure, true), "Message");
   const diff = ["diff", ...DIFF_FLAGS, `-O${devNull}`];
   const pathBytes = await git(root, [...diff, "--name-only", "-z", parents[0], sha, "--"], MAX_PATH_BYTES, failure, true);
-  const pathText = text(pathBytes);
+  const pathText = utf8Text(pathBytes);
   const paths = pathText === "" ? [] : pathText?.endsWith("\0") ? pathText.slice(0, -1).split("\0") : undefined;
   let files: string;
   let patch: string;
@@ -144,7 +132,7 @@ Promise<{ head: string; recorded: number; more: boolean }> {
   const { root, ref, head } = capture;
   const target = await branchHead(root, ref, "Fastforward cannot read the pinned local Git branch.");
   if (target === head) return { head, recorded: 0, more: false };
-  const history = text(await git(root, ["rev-list", "--first-parent", "--reverse", `--max-count=${MAX_HISTORY + 1}`,
+  const history = utf8Text(await git(root, ["rev-list", "--first-parent", "--reverse", `--max-count=${MAX_HISTORY + 1}`,
     `${head}..${target}`, "--"], (MAX_HISTORY + 1) * 65, HISTORY_ERROR))?.trim();
   const commits = history?.split("\n") ?? [];
   if (commits.length > MAX_HISTORY) throw new Error("Fastforward history exceeds the 4096-commit verification limit. No commits were captured.");
@@ -154,7 +142,7 @@ Promise<{ head: string; recorded: number; more: boolean }> {
   const records: string[] = [];
   let previous = head;
   for (const sha of batch) {
-    const parents = text(await git(root, ["show", "-s", "--no-notes", "--no-show-signature", "--format=%P", sha, "--"],
+    const parents = utf8Text(await git(root, ["show", "-s", "--no-notes", "--no-show-signature", "--format=%P", sha, "--"],
       16 * 1024, HISTORY_ERROR))?.trim().split(" ");
     // A cursor reachable only via a merge's other parents is not a valid baseline.
     if (parents?.[0] !== previous || !parents.every((parent) => SHA.test(parent))) throw new Error(HISTORY_ERROR);

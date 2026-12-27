@@ -525,18 +525,19 @@ fn expected_ids(session_ids: Vec<String>, source_ids: Vec<String>) -> BTreeSet<S
     ids
 }
 
+fn is_relevant(row: &RankedRow, expected: &BTreeSet<String>) -> bool {
+    expected.contains(&row.source_id) || expected.contains(&row.id)
+}
+
 fn hit_at(ranked: &[RankedRow], expected: &BTreeSet<String>, k: usize) -> bool {
-    ranked
-        .iter()
-        .take(k)
-        .any(|row| expected.contains(&row.source_id) || expected.contains(&row.id))
+    ranked.iter().take(k).any(|row| is_relevant(row, expected))
 }
 
 fn reciprocal_rank(ranked: &[RankedRow], expected: &BTreeSet<String>, k: usize) -> f64 {
     ranked
         .iter()
         .take(k)
-        .find(|row| expected.contains(&row.source_id) || expected.contains(&row.id))
+        .find(|row| is_relevant(row, expected))
         .map(|row| 1.0 / row.rank as f64)
         .unwrap_or(0.0)
 }
@@ -546,7 +547,7 @@ fn ndcg_at(ranked: &[RankedRow], expected: &BTreeSet<String>, k: usize) -> f64 {
         .iter()
         .take(k)
         .enumerate()
-        .filter(|(_, row)| expected.contains(&row.source_id) || expected.contains(&row.id))
+        .filter(|(_, row)| is_relevant(row, expected))
         .map(|(index, _)| 1.0 / ((index + 2) as f64).log2())
         .sum::<f64>();
 
@@ -628,6 +629,46 @@ fn default_summary_path(out: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn retrieval_metrics_match_either_id_within_k() {
+        let ranked = [("row-1", "source-1"), ("row-2", "source-2")]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (id, source_id))| RankedRow {
+                rank: index + 1,
+                id: id.to_owned(),
+                source_id: source_id.to_owned(),
+                score: 0.0,
+                keyword_score: None,
+                semantic_similarity: None,
+                content_excerpt: String::new(),
+            })
+            .collect::<Vec<_>>();
+
+        for (case, id, k, metrics) in [
+            ("source only", Some("source-1"), 2, (true, 1.0, 1.0)),
+            (
+                "ID only",
+                Some("row-2"),
+                2,
+                (true, 0.5, 1.0 / 3.0_f64.log2()),
+            ),
+            ("beyond k", Some("row-2"), 1, (false, 0.0, 0.0)),
+            ("empty expected", None, 2, (false, 0.0, 0.0)),
+        ] {
+            let expected = id.into_iter().map(str::to_owned).collect();
+            assert_eq!(
+                (
+                    hit_at(&ranked, &expected, k),
+                    reciprocal_rank(&ranked, &expected, k),
+                    ndcg_at(&ranked, &expected, k),
+                ),
+                metrics,
+                "{case}",
+            );
+        }
+    }
 
     #[tokio::test]
     async fn tri_memory_writes_reports_for_limited_jsonl() -> Result<()> {

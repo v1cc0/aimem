@@ -122,7 +122,6 @@ dependencies = [
  "tokenizers",
  "tokio",
  "tracing",
- "tracing-subscriber",
  "turso",
  "walkdir 3.1.0",
 ]

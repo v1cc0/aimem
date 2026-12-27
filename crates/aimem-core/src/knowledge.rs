@@ -17,7 +17,7 @@
 use chrono::Local;
 
 use crate::{
-    db::{AimemDb, DbError},
+    db::{AimemDb, DbError, val_str},
     types::{Entity, Triple},
 };
 
@@ -276,14 +276,6 @@ fn row_to_triple(row: &turso::Row) -> Result<Triple, DbError> {
         extracted_at: val_str(row, 9),
         current: valid_to_str.is_none(),
     })
-}
-
-fn val_str(row: &turso::Row, idx: usize) -> String {
-    match row.get_value(idx) {
-        Ok(turso::Value::Text(s)) => s,
-        Ok(turso::Value::Null) | Err(_) => String::new(),
-        Ok(v) => format!("{v:?}"),
-    }
 }
 
 fn val_opt_str(row: &turso::Row, idx: usize) -> Option<String> {

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use thiserror::Error;
 
 use crate::{
-    db::{AimemDb, DbError},
+    db::{AimemDb, DbError, val_str},
     types::{RoomNode, Tunnel},
 };
 
@@ -32,6 +32,21 @@ impl AimemGraph {
 
     /// Build full room→wings mapping from the memory store.
     pub async fn build(&self) -> Result<(Vec<RoomNode>, Vec<Tunnel>), GraphError> {
+        let nodes = self.build_nodes().await?;
+        let tunnels: Vec<Tunnel> = nodes
+            .iter()
+            .filter(|n| n.room != DEFAULT_ROOM && n.wings.len() >= 2)
+            .map(|n| Tunnel {
+                room: n.room.clone(),
+                wings: n.wings.clone(),
+                drawer_count: n.drawer_count,
+            })
+            .collect();
+
+        Ok((nodes, tunnels))
+    }
+
+    async fn build_nodes(&self) -> Result<Vec<RoomNode>, GraphError> {
         let conn = self.db.read_conn()?;
         let mut room_wings: HashMap<String, (HashSet<String>, i64)> = HashMap::new();
 
@@ -73,18 +88,7 @@ impl AimemGraph {
             })
             .collect();
         nodes.sort_by(|a, b| a.room.cmp(&b.room));
-
-        let tunnels: Vec<Tunnel> = nodes
-            .iter()
-            .filter(|n| n.room != DEFAULT_ROOM && n.wings.len() >= 2)
-            .map(|n| Tunnel {
-                room: n.room.clone(),
-                wings: n.wings.clone(),
-                drawer_count: n.drawer_count,
-            })
-            .collect();
-
-        Ok((nodes, tunnels))
+        Ok(nodes)
     }
 
     /// BFS from a starting room, up to `max_hops`.
@@ -93,7 +97,7 @@ impl AimemGraph {
         start_room: &str,
         max_hops: usize,
     ) -> Result<Vec<TraversalNode>, GraphError> {
-        let (nodes, _) = self.build().await?;
+        let nodes = self.build_nodes().await?;
         let Some(start) = nodes.iter().find(|n| n.room == start_room) else {
             let suggestions: Vec<&str> = nodes
                 .iter()
@@ -217,14 +221,6 @@ pub struct TraversalNode {
     pub drawer_count: i64,
     pub hop: usize,
     pub connected_via: Vec<String>,
-}
-
-fn val_str(row: &turso::Row, idx: usize) -> String {
-    match row.get_value(idx) {
-        Ok(turso::Value::Text(s)) => s,
-        Ok(turso::Value::Null) | Err(_) => String::new(),
-        Ok(v) => format!("{v:?}"),
-    }
 }
 
 #[cfg(test)]

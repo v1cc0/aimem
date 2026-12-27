@@ -652,6 +652,14 @@ impl AimemDb {
 // Row helpers
 // ──────────────────────────────────────────────────────────────────────────
 
+pub(crate) fn val_str(row: &turso::Row, idx: usize) -> String {
+    match row.get_value(idx) {
+        Ok(turso::Value::Text(s)) => s,
+        Ok(turso::Value::Null) | Err(_) => String::new(),
+        Ok(v) => format!("{v:?}"),
+    }
+}
+
 fn val_to_string(row: &turso::Row, idx: usize) -> DbResult<String> {
     match row.get_value(idx)? {
         turso::Value::Text(s) => Ok(s),
@@ -679,6 +687,19 @@ fn turso_write_error_kind(err: &turso::Error) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn val_str_preserves_text_and_formats_non_text_values() {
+        let db = AimemDb::memory().await.unwrap();
+        let conn = db.read_conn().unwrap();
+        let mut rows = conn.query("SELECT '  中文  ', NULL, 42", ()).await.unwrap();
+        let row = rows.next().await.unwrap().unwrap();
+
+        assert_eq!(val_str(&row, 0), "  中文  ");
+        assert_eq!(val_str(&row, 1), "");
+        assert_eq!(val_str(&row, 2), "Integer(42)");
+        assert_eq!(val_str(&row, 3), "");
+    }
 
     #[test]
     fn turso_write_error_kind_classifies_busy_variants_and_conflicts() {

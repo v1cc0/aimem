@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::{
-    db::{AimemDb, DbError},
+    db::{AimemDb, DbError, val_str},
     embedder::Embedder,
     types::{Drawer, HybridSearchResult, KeywordSearchResult, SearchResult},
 };
@@ -717,14 +717,6 @@ fn parse_parts(raw: &str) -> Result<Vec<crate::types::ContentPart>, DbError> {
         Ok(Vec::new())
     } else {
         Ok(serde_json::from_str(raw)?)
-    }
-}
-
-fn val_str(row: &turso::Row, idx: usize) -> String {
-    match row.get_value(idx) {
-        Ok(turso::Value::Text(s)) => s,
-        Ok(turso::Value::Null) | Err(_) => String::new(),
-        Ok(v) => format!("{v:?}"),
     }
 }
 
