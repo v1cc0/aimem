@@ -1,0 +1,26 @@
+{
+  "name": "pi-aimem",
+  "version": "26.1227.1",
+  "type": "module",
+  "description": "Project memory and compacted session recall for Pi. Project memory requires the AiMem CLI with --codes support.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/v1cc0/aimem.git"
+  },
+  "keywords": ["pi-package", "aimem", "memory", "mcp"],
+  "files": [
+    "pi/aimem-memory.ts",
+    "pi/fastforward.ts",
+    "pi/inspect.ts",
+    "pi/local-mcp.ts",
+    "pi/session-recall.ts"
+  ],
+  "pi": {
+    "extensions": ["./pi/aimem-memory.ts"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

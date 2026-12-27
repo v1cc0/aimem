@@ -9,11 +9,36 @@ AiMem 为 AI 助手提供可搜索的本地记忆。它用 Turso 数据库存储
 
 ## 安装
 
+### 命令行工具和 MCP 服务
+
 通过 Cargo 构建需要 Rust 1.95 或更新版本。一条命令即可从 crates.io 安装命令行工具和 MCP 服务。
 
 ```bash
 cargo install aimem-cli --version 0.6.0 --locked
 ```
+
+### Pi 扩展（`pi-aimem`）
+
+npm 包只安装 Pi 扩展，不包含 `aimem` 命令行工具。需要 Git 和 Pi（已用 Pi 1.12.0 测试，该版本需要 Node.js 22.19.0 或更新版本）。
+
+1. **安装兼容的命令行工具。** Pi 默认需要 `--codes`，而 crates.io 上的 0.6.0 版本不支持此选项。请在当前检出副本的根目录用 Rust 1.95 或更新版本构建：
+
+   ```bash
+   cargo install --locked --path crates/aimem-cli
+   aimem --help
+   ```
+
+   确认帮助中列出了 `--codes`。如果没有，在安装命令中加上 `--force` 替换旧程序，再检查一次。以下提交推送到 GitHub 后，也可以从该固定版本安装命令行工具：
+
+   ```bash
+   cargo install --locked --git https://github.com/v1cc0/aimem.git --rev f42f29bd7de84e1eafcc5cec02e81629c155834c aimem-cli
+   ```
+
+2. **安装 Pi 扩展。** 只选一种方式。如果之前通过 `~/.pi/agent/extensions/aimem-memory.ts` 符号链接安装过，请先移除该链接。
+   - **现在，在当前检出副本的根目录运行：** `pi install .`
+   - **npm 发布后：** `pi install npm:pi-aimem`
+
+   在一个 Git 仓库中重启 Pi，运行 `/aimem status` 检查安装。
 
 ## 快速开始
 

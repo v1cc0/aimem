@@ -9,11 +9,36 @@ AiMem は、AI エージェント向けの検索可能なローカルメモリ�
 
 ## インストール
 
+### CLI と MCP サーバー
+
 Cargo でのビルドには Rust 1.95 以降が必要です。CLI と MCP サーバーを crates.io からまとめてインストールできます。
 
 ```bash
 cargo install aimem-cli --version 0.6.0 --locked
 ```
+
+### Pi 拡張機能（`pi-aimem`）
+
+npm パッケージに含まれるのは Pi 拡張機能だけです。`aimem` CLI は別途インストールしてください。Git と Pi が必要です（Pi 1.12.0 で動作確認済み。このバージョンには Node.js 22.19.0 以降が必要です）。
+
+1. **対応する CLI をインストールします。** Pi の既定の設定には `--codes` が必要ですが、crates.io の 0.6.0 は対応していません。このチェックアウトのルートで、Rust 1.95 以降を使ってビルドします。
+
+   ```bash
+   cargo install --locked --path crates/aimem-cli
+   aimem --help
+   ```
+
+   ヘルプに `--codes` があることを確認します。なければ、インストールコマンドに `--force` を付けて古いバイナリを置き換え、もう一度確認してください。次のコミットが GitHub にプッシュされた後は、そのリビジョンを指定して CLI をインストールすることもできます。
+
+   ```bash
+   cargo install --locked --git https://github.com/v1cc0/aimem.git --rev f42f29bd7de84e1eafcc5cec02e81629c155834c aimem-cli
+   ```
+
+2. **Pi 拡張機能をインストールします。** 次のどちらか一方だけを使ってください。以前に `~/.pi/agent/extensions/aimem-memory.ts` にシンボリックリンクを作成していた場合は、先に削除してください。
+   - **今すぐ、このチェックアウトのルートで：** `pi install .`
+   - **npm での公開後：** `pi install npm:pi-aimem`
+
+   Git リポジトリ内で Pi を再起動し、`/aimem status` で動作を確認します。
 
 ## クイックスタート
 

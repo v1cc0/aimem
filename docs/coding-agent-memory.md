@@ -45,22 +45,17 @@ For each call, the extension resolves the canonical Git root. It uses the projec
 
 In Codes mode, the project scope is a stored UUID, independent of the checkout path. A new clone starts separately unless you link it explicitly. The legacy database still uses the canonical root of the original checkout. Scope labels organize records; they are not access controls.
 
-Pi needs an AiMem executable with `--codes` support. Set `AIMEM_BIN` if the executable is elsewhere. Pi uses the marked `~/.aimem/aimem-codes.db` by default; set `AIMEM_CODES_DB_PATH` to select a different Codes file. An explicit `AIMEM_DB_PATH` without `AIMEM_CODES_DB_PATH` keeps the previous, unmarked database workflow. The generic CLI still defaults to `~/.aimem/aimem.db`. Pi can create an empty Codes database on startup; it does not move or relabel old data. The extension's Pi MCP server is `aimem_local_coding_memory`; if your Pi settings override that server, use the same database as the slash commands.
+Pi's default Codes mode needs an AiMem executable with `--codes` support. Set `AIMEM_BIN` if the executable is elsewhere. Pi uses the marked `~/.aimem/aimem-codes.db` by default; set `AIMEM_CODES_DB_PATH` to select a different Codes file. An explicit `AIMEM_DB_PATH` without `AIMEM_CODES_DB_PATH` keeps the previous, unmarked database workflow. The generic CLI still defaults to `~/.aimem/aimem.db`. Pi can create an empty Codes database on startup; it does not move or relabel old data. The extension's Pi MCP server is `aimem_local_coding_memory`; if your Pi settings override that server, use the same database as the slash commands.
 
-Try it for one session without a global install:
+If the extension is not already installed, you can try it for one session:
 
 ```bash
-cargo install --path /absolute/path/to/aimem/crates/aimem-cli --locked
+cargo install --locked --path /absolute/path/to/aimem/crates/aimem-cli
 AIMEM_CODES_DB_PATH=/absolute/path/to/aimem-pi-trial.db \
   pi -e /absolute/path/to/aimem/pi/aimem-memory.ts
 ```
 
-For daily use, create a symlink in `~/.pi/agent/extensions/`:
-
-```bash
-mkdir -p ~/.pi/agent/extensions
-ln -s /absolute/path/to/aimem/pi/aimem-memory.ts ~/.pi/agent/extensions/aimem-memory.ts
-```
+For daily use, follow the [Pi extension installation steps](../README.md#pi-extension-pi-aimem) instead.
 
 Keep the chosen AiMem database path stable across Pi sessions. A search result is a prompt to check current repository instructions and code. If it does not apply, ignore it.
 

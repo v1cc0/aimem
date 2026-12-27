@@ -9,11 +9,36 @@ AiMem gives AI agents local, searchable memory. It stores project notes, convers
 
 ## Install
 
+### CLI and MCP server
+
 Building with Cargo requires Rust 1.95 or newer. Install the CLI and MCP server together from crates.io.
 
 ```bash
 cargo install aimem-cli --version 0.6.0 --locked
 ```
+
+### Pi extension (`pi-aimem`)
+
+The npm package installs only the Pi extension, not the `aimem` CLI. You need Git and Pi (tested with Pi 1.12.0, which requires Node.js 22.19.0 or newer).
+
+1. **Install a compatible CLI.** Pi's default setup needs `--codes`, which crates.io version 0.6.0 does not support. From the root of this checkout, build with Rust 1.95 or newer:
+
+   ```bash
+   cargo install --locked --path crates/aimem-cli
+   aimem --help
+   ```
+
+   Check that the help lists `--codes`. If it does not, rerun the install with `--force` to replace the older binary, then check again. Once the following commit has been pushed to GitHub, you can also install the CLI from that pinned revision:
+
+   ```bash
+   cargo install --locked --git https://github.com/v1cc0/aimem.git --rev f42f29bd7de84e1eafcc5cec02e81629c155834c aimem-cli
+   ```
+
+2. **Install the Pi extension.** Use one method only; if you previously installed via a symlink at `~/.pi/agent/extensions/aimem-memory.ts`, remove it first.
+   - **Now, from the root of this checkout:** `pi install .`
+   - **After the npm release:** `pi install npm:pi-aimem`
+
+   Restart Pi in a Git repository and run `/aimem status` to check the setup.
 
 ## Quick start
 
