@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>AiMem 精简报告 · 118fa41</title>
+<style>
+:root{--ink:#152e2c;--body:#37514f;--muted:#546b68;--line:#d9e2df;--teal:#006849;--paper:#f6f8f5;--lime:#cef888;--mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2,h3,p,figure,dl,dd{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;cursor:pointer;color:inherit;background:transparent;border:0}
+button,a,summary{-webkit-tap-highlight-color:transparent}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #2b8aa7;outline-offset:3px}
+button:hover,a:hover{color:var(--teal);text-decoration:underline;text-underline-offset:4px}
+code,kbd,.mono{font-family:var(--mono);font-size:.93em;overflow-wrap:anywhere}
+p code,dd code,li code{background:#edf2ef;border-radius:4px;padding:.08em .28em;color:#254943}
+svg{display:block;flex:none}
+section,details[id]{scroll-margin-top:24px}
+.wrap{width:min(1120px,90%);margin:auto}
+.mast{border-bottom:1px solid var(--line)}
+.bar,.brand,.actions,.btn,.links,.line,.legend,.meta,.eyebrow,.compare,.stamp,.rule,.terms,.hint{display:flex;align-items:center}
+.bar,.line,.legend,.meta,.terms{justify-content:space-between;gap:20px}
+.bar{min-height:74px}
+.brand{font-size:23px;letter-spacing:-.05em;gap:10px;font-weight:760}
+.brand small{border-left:1px solid #cbd7d3;font-size:14px;color:var(--muted);font-weight:500;letter-spacing:.04em;margin-left:7px;padding-left:17px}
+.links{gap:28px;font-size:14px;font-weight:550}
+.btn{font-weight:550;font-size:13px;line-height:1.5;gap:8px;justify-content:center;padding:9px 15px;border:1px solid #cbd8d3;border-radius:9px;background:#fff}
+.btn:hover{border-color:#7da393;text-decoration:none}
+.js-only{display:none}
+.js .js-only{display:flex}
+.hero{display:grid;grid-template-columns:1.09fr 1fr;gap:6%;align-items:center;padding:48px 0}
+.eyebrow{color:var(--muted);font:13px/1.3 var(--mono);gap:12px;font-variant-numeric:tabular-nums}
+.stamp{gap:6px;color:var(--teal);font-weight:600}
+.eyebrow i{width:3px;height:3px;border-radius:50%;background:#8ca19a}
+h1{font-size:clamp(38px,4.5vw,60px);line-height:1.22;letter-spacing:-.045em;font-weight:760;margin:19px 0 16px}
+.hero p{font-size:17px;color:var(--body);line-height:1.87;max-width:32em;text-wrap:pretty}
+.hero strong{color:var(--ink)}
+.hint{gap:8px;color:var(--teal);font-size:14px;font-weight:630;width:fit-content;margin-top:21px}
+.hint svg:last-child{margin-left:2px}
+figure{background:#0e3732;color:#f4f8f5;border-radius:19px;padding:24px 29px 22px;font-variant-numeric:tabular-nums}
+.meta{font-size:13px;letter-spacing:.06em;color:#e6f3ef}
+.meta small{font-size:12px;color:#b9d5cb}
+.compare{line-height:1;font-weight:590;gap:19px;margin:13px 0 18px;font-size:clamp(42px,4.4vw,58px);font-family:Arial,sans-serif;letter-spacing:-.04em}
+.compare svg{color:#80ab9e}
+.compare b{color:var(--lime);font-weight:600}
+.compare span{color:#deeae5;font:500 14px/1.2 sans-serif;letter-spacing:.03em;align-self:end;margin:0 0 5px -8px}
+.matrix{width:100%;height:auto}
+.legend{justify-content:flex-start;color:#d6e9e1;gap:23px;font-size:13px;margin-top:13px}
+.legend span{display:flex;gap:8px;align-items:center}
+.legend span:before{content:"";width:10px;height:8px;border-radius:2px;background:#558578}
+.legend span:first-child:before{background:var(--lime)}
+#findings{border-top:1px solid #cfdad5;padding:33px 0 0}
+.line{flex-wrap:wrap;margin-bottom:19px}
+.line h2{display:flex;align-items:center;gap:12px}
+h2{font-size:25px;line-height:1.4;font-weight:720;letter-spacing:-.02em}
+.count{font:600 14px/1 var(--mono);border:1px solid var(--line);border-radius:7px;padding:5px 8px;color:var(--teal);background:#fff}
+.actions{gap:12px}
+.tabs{display:flex;background:#e7ede9;padding:3px;border-radius:10px;gap:2px}
+.tabs button{font-size:13px;padding:6px 15px;font-weight:560;line-height:1.6;color:#405852;border-radius:7px}
+.tabs button[aria-pressed=true]{background:#fff;color:var(--teal);box-shadow:0 1px 3px #132c2420}
+.tabs button:hover{text-decoration:none}
+.tabs button:not([aria-pressed=true]):hover{background:#f4f8f5}
+.tabs span{font:12px var(--mono);margin-left:5px}
+.actions .btn{padding:8px 13px;min-width:104px}
+.sheet{border:1px solid var(--line);border-radius:15px;background:#fff}
+.item+ .item{border-top:1px solid var(--line)}
+.item:first-child,.item:first-child summary{border-top-left-radius:15px;border-top-right-radius:15px}
+.item:last-child,.item:last-child:not([open]) summary{border-bottom-left-radius:15px;border-bottom-right-radius:15px}
+.item[hidden]{display:none}
+summary{cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+.item summary{display:grid;grid-template-columns:40px 100px minmax(0,1fr) 175px 30px;gap:14px;align-items:center;padding:20px 25px}
+.item summary:hover,.item[open] summary{background:#f4faf6}
+.item[open]{box-shadow:inset 4px 0 var(--teal)}
+.item[open] summary{box-shadow:inset 4px 0 var(--teal)}
+.no{font:500 14px var(--mono);color:#6a807c}
+.tag{display:inline-flex;align-items:center;font:600 12px/1.7 var(--mono);letter-spacing:.02em;color:#34524f;gap:7px}
+.tag:before{content:"";width:7px;height:7px;border-radius:50%;background:#98aaa5}
+.first .tag:before{background:#00855c}
+.first .tag{color:var(--teal)}
+.topic b{display:block;font-size:17px;line-height:1.5;letter-spacing:-.01em}
+.topic small,.delta small{display:block;font-size:13px;line-height:1.65;color:var(--muted);margin-top:4px}
+.delta{text-align:right;font:600 17px/1.4 var(--mono);font-variant-numeric:tabular-nums;color:var(--teal)}
+.delta small{font-family:system-ui,sans-serif;font-weight:400;font-size:12px}
+.chev{display:grid;place-items:center;justify-self:end;background:#edf3f0;width:27px;height:27px;border-radius:50%;color:#355954}
+.chev:before{content:"";width:7px;height:7px;transform:translateY(-2px) rotate(45deg);border-right:1.7px solid;border-bottom:1.7px solid}
+.item[open] .chev{transform:rotate(180deg);background:#dcece4;color:var(--teal)}
+.body{padding:20px 32px 26px 80px}
+.item dl{display:grid;grid-template-columns:1fr 1fr;gap:16px 36px}
+.item dl div{min-width:0}
+dt{font-size:13px;letter-spacing:.03em;color:var(--teal);font-weight:700;margin-bottom:3px}
+dd{color:var(--body);font-size:14px;line-height:1.8;overflow-wrap:anywhere}
+.refs{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 16px;border-top:1px dashed #cedad4;margin-top:17px;padding-top:13px;font-size:13px;color:var(--muted)}
+.refs b{font-size:12px;color:#405d53}
+.refs code{font-size:12px;line-height:1.5}
+.note{font-size:13px;color:var(--muted);padding:14px 3px;line-height:1.75}
+.note b{color:var(--body)}
+.keep{margin-top:27px;background:#e7efeb;border-radius:15px;padding:26px 29px}
+.keep h2{font-size:20px}
+.keep-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;margin-top:15px}
+.keep-grid>div+div{border-left:1px solid #c5d6cf;padding-left:24px}
+.keep-grid h3{font-size:15px}
+.keep-grid p{font-size:14px;color:var(--body);margin:.4em 0 0}
+.keep-grid .mono{font-size:11.5px;color:var(--muted);margin-top:10px;line-height:1.6}
+.keep code{background:transparent;padding:0}
+.checks{padding:44px 0 36px}
+.rule{gap:9px;color:var(--teal);font-weight:650;font-size:13px}
+.rule:before{content:"";width:8px;height:8px;background:#16835e;border-radius:50%}
+.checks dl{border-top:1px solid #cedbd5}
+.checks dl>div{display:grid;grid-template-columns:225px 1fr;align-items:baseline;gap:30px;padding:17px 0;border-bottom:1px solid var(--line)}
+.checks dt{color:var(--ink);font-size:15px;margin:0;letter-spacing:0}
+.checks dt b{font:600 21px/1.2 var(--mono);color:var(--teal);margin-right:10px}
+.checks .note{padding-left:0}
+.commands{margin-top:6px}
+.commands summary{font-size:14px;font-weight:650;color:var(--teal);width:fit-content}
+.commands summary:before{content:"＋";margin-right:6px}
+.commands[open] summary:before{content:"－"}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#153934;color:#effbf4;padding:18px 20px;font:13px/1.8 var(--mono);border-radius:10px}
+footer{border-top:1px solid #cedbd5;color:var(--muted);padding:19px 0 29px;font-size:13px}
+.terms{flex-wrap:wrap;gap:12px}
+footer a{font-weight:550}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+@media(max-width:960px){
+  .wrap{width:92%}
+  .hero{gap:4%;padding:37px 0}
+  .hero p{font-size:16px}
+  figure{padding:23px}
+  .item summary{grid-template-columns:29px 74px 1fr 130px 26px;gap:10px;padding:18px}
+  .body{padding-left:57px}
+  .keep-grid{gap:15px}
+  .keep-grid>div+div{padding-left:15px}
+  .legend{gap:15px}
+}
+
+@media(max-width:760px){
+  .wrap{width:min(90%,590px)}
+  .brand small,.links>a{display:none}
+  .bar{min-height:62px}
+  .hero{grid-template-columns:1fr;gap:24px;padding:32px 0}
+  .hero p{font-size:16px}
+  .hero h1{margin:15px 0}
+  .hint{margin-top:13px;font-size:13px}
+  figure{padding:20px 22px}
+  .compare{font-size:46px;margin:11px 0 16px}
+  .legend{font-size:12px;justify-content:space-between}
+  h2{font-size:22px}
+  .line{gap:13px}
+  #findings{padding-top:24px}
+  .actions{width:100%;justify-content:space-between;gap:6px}
+  .tabs button{font-size:13px;padding:6px 10px}
+  .tabs span{margin-left:3px}
+  .actions .btn{font-size:13px;min-width:0;padding:8px 10px}
+  .item summary{position:relative;grid-template-columns:auto 1fr auto 24px;gap:9px;align-items:center;padding:16px 16px 18px}
+  .tag{grid-column:2;font-size:12px}
+  .no{font-size:12px}
+  .topic{grid-area:2/1/3/5}
+  .topic b{font-size:16px}
+  .topic small{font-size:13px}
+  .delta{grid-area:1/3;font-size:13px}
+  .delta small{display:none}
+  .chev{grid-area:1/4;width:22px;height:22px}
+  .chev:before{width:6px;height:6px}
+  .body{padding:16px 18px 22px}
+  .item dl,.keep-grid,.checks dl>div{grid-template-columns:1fr}
+  .keep{padding:19px}
+  .keep-grid>div+div{padding:14px 0 0;border-left:none;border-top:1px solid #c5d6cf}
+  .keep-grid .mono{margin-top:6px}
+  .checks{padding:30px 0}
+  .checks dl>div{gap:8px}
+  .checks .line{display:block}
+  .rule{margin-top:8px}
+  .refs{display:block}
+  .refs code{display:block;margin-top:5px}
+  .terms{font-size:12px}
+  .eyebrow{font-size:12px}
+  .topic,.delta{min-width:0}
+}
+
+@media(max-width:380px){
+  .tabs span{display:none}
+  .compare{font-size:38px}
+  .meta{gap:7px}
+  figure{padding:18px}
+  .legend{gap:5px}
+  .hero h1{font-size:35px}
+  .hint{font-size:12px}
+  .actions .btn{padding:8px}
+  .tabs button{padding:6px 9px}
+}
+@page{size:A4;margin:13mm 14mm}
+
+@media print{
+  *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  body{background:white;font-size:10pt}
+  .wrap{width:100%;max-width:none}
+  .bar{min-height:34px}
+  .brand{font-size:19px}
+  .links,.js .actions,.hint,.terms a,.chev,.js-only,.sr{display:none!important}
+  .hero{grid-template-columns:1.1fr 1fr;padding:18px 0;gap:5%}
+  .hero h1{font-size:32px;margin:9px 0}
+  .hero p{font-size:12px}
+  .eyebrow,.meta,.legend,.meta small{font-size:10px}
+  figure{padding:12px 16px}
+  .compare{font-size:30px;margin:6px 0 8px}
+  .compare span{font-size:10px}
+  .legend{margin-top:6px}
+  .item,.keep,.checks dl>div,.commands,.note{break-inside:avoid}
+  .item[hidden]{display:block}
+  .item::details-content,.commands::details-content{content-visibility:visible!important;display:block!important}
+  .sheet{border-radius:0;border-width:1px 0 0}
+  .item[open],.item[open] summary{box-shadow:none}
+  .item summary{grid-template-columns:22px 65px 1fr 100px;gap:6px;padding:8px 10px;background:#edf4ef}
+  .no,.tag,.topic small,.delta small,.refs code,.refs b,.note,.keep-grid .mono,.rule{font-size:10px}
+  .topic{grid-area:auto}
+  .topic b,.delta{font-size:13px}
+  .delta{grid-area:auto}
+  .delta small{display:block}
+  .body{padding:9px 13px 13px}
+  .item dl{grid-template-columns:1fr 1fr;gap:7px 20px}
+  dt,dd,.keep-grid p,.checks dd,.commands summary,pre{font-size:11px;line-height:1.55}
+  .refs{padding-top:5px;margin-top:7px;gap:1px 10px;display:flex}
+  .refs code{margin:0}
+  .note{padding:8px 0}
+  h2{font-size:18px}
+  #findings,.checks{padding-top:14px}
+  .line{margin-bottom:9px;break-after:avoid}
+  .keep{padding:14px;margin-top:8px}
+  .keep h2{font-size:15px}
+  .keep-grid{grid-template-columns:repeat(3,1fr);gap:10px;margin-top:6px}
+  .keep-grid h3,.checks dt{font-size:12px}
+  .keep-grid>div+div{border:none;padding:0}
+  .checks dl>div{padding:9px 0;grid-template-columns:150px 1fr;gap:10px}
+  .checks dt b{font-size:15px}
+  .checks{padding-bottom:10px}
+  .commands summary:before{display:none}
+  pre{background:#eef4f0;color:#162b28;padding:10px}
+  footer{padding:10px 0 0;font-size:10px}
+}
+</style>
+</head>
+<body id="top">
+<header class="mast"><div class="wrap bar">
+  <div class="brand"><svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#0e4035"/><path d="M7 24l11 5 11-5v-4l-11 5-11-5z" fill="#70b99b"/><path d="M7 17l11 5 11-5v-4l-11 5-11-5z" fill="#e9fff0"/><path d="M7 10l11-5 11 5-11 5z" fill="#cdf68a"/></svg>AiMem<small>工程审阅</small></div>
+  <nav class="links" aria-label="报告导航"><a href="#findings">精简清单</a><a href="#checks">验证记录</a><button class="btn js-only" id="print"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linejoin="round" aria-hidden="true"><path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM16 11h2"/></svg>打印报告</button></nav>
+</div></header>
+<main class="wrap">
+  <section class="hero" aria-labelledby="title">
+    <div>
+      <div class="eyebrow"><span class="stamp"><svg width="18" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M0 8h6m8 0h6"/></svg>118fa41</span><i></i><time datetime="2026-12-27">2026.12.27</time><i></i>v0.6.0</div>
+      <h1 id="title">AiMem 精简报告</h1>
+      <p><strong>先让 Pi 找够 5 条就停。</strong>模拟会话里，1,000 条消息都匹配关键词。当前搜索为每条消息生成预览，却只返回前 5 份。其余 995 份可以省去。</p>
+      <a class="hint" href="#checks"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="m6 10 3 3 5-6"/></svg>217 组对照，搜索返回文本完全相同<svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><path d="M8 2v11M3 8l5 5 5-5"/></svg></a>
+    </div>
+    <figure aria-label="模拟会话中的预览生成数量，从一千份减到五份。每格代表一条命中，亮色是最终返回的五条。">
+      <div class="meta"><span>Pi 会话检索 · 预览生成量</span><small>模拟对照实验</small></div>
+      <div class="compare">1,000<svg width="45" height="24" viewBox="0 0 45 24" stroke="currentColor" stroke-width="2.2" fill="none" aria-hidden="true"><path d="M1 12h41M31 1l11 11-11 11"/></svg><b>5</b><span>份预览</span></div>
+      <svg class="matrix" viewBox="0 0 500 110" role="img" aria-label="共 50 列、20 行。首行前五个亮色格代表返回的五条。"><defs><pattern id="cells" width="10" height="5.5" patternUnits="userSpaceOnUse"><rect x=".6" y=".55" width="7.8" height="3.7" rx="1" fill="#558578"/></pattern><pattern id="kept" width="10" height="5.5" patternUnits="userSpaceOnUse"><rect x=".6" y=".55" width="7.8" height="3.7" rx="1" fill="#cef888"/></pattern></defs><path fill="url(#cells)" d="M0 0h500v110H0z"/><path fill="url(#kept)" d="M0 0h50v5.5H0z"/></svg>
+      <figcaption class="legend"><span>返回 5 条</span><span>未返回 995 条</span></figcaption>
+    </figure>
+  </section>
+  <section id="findings" aria-labelledby="list-title">
+    <div class="line">
+      <h2 id="list-title">精简清单 <span class="count" id="count">08</span></h2>
+      <div class="actions js-only">
+        <div class="tabs" role="group" aria-label="按优先级筛选"><button data-filter="all" aria-pressed="true">全部<span>8</span></button><button data-filter="first" aria-pressed="false">优先做<span>4</span></button><button data-filter="later" aria-pressed="false">顺手改<span>4</span></button></div>
+        <button class="btn" id="expand" aria-controls="list">全部展开</button>
+      </div>
+    </div>
+    <p class="sr" role="status" id="status"></p>
+    <div class="sheet" id="list">
+      <details class="item first" id="f1">
+        <summary><span class="no">01</span><span class="tag">Pi</span><span class="topic"><b>找到前 5 条后，停止生成预览</b><small>搜索时复用本次分支快照，按原顺序收集命中。</small></span><span class="delta">1,000 → 5<small>模拟样本 · 预览数</small></span><span class="chev" aria-hidden="true"></span></summary>
+        <div class="body"><dl>
+          <div><dt>现状 · 已做内存对照</dt><dd><code>searchSession</code> 与 <code>compactedMessages</code> 各取一次分支、各查一次压缩记录。随后 <code>flatMap</code> 为所有命中构造引用和摘录，最后才用 <code>slice</code> 截取 5 条。</dd></div>
+          <div><dt>最小改法</dt><dd>把已检查的分支传给辅助函数。按原顺序逐条匹配，收满 <code>MAX_RESULTS</code> 就退出循环。仍先筛选全部可见消息；不足 5 条命中时仍需查完整段历史。</dd></div>
+          <div><dt>行为边界</dt><dd>只查当前分支中被压缩隐藏的用户和助手文本。保留大小写、中文、摘录位置与顺序，以及空查询、无压缩和无命中的不同提示。读取原文时仍重新校验分支。</dd></div>
+          <div><dt>如何验收</dt><dd>对比完整返回字符串，而不只比条数。本次模拟中，两版都返回 <code>m0</code> 至 <code>m4</code>；分支读取从 2 次降至 1 次。落地后重跑 Pi 会话测试，补入超过 5 条同词命中的用例。</dd></div>
+        </dl><div class="refs"><b>源码</b><code>pi/session-recall.ts:21–29, 35–69</code><b>测试</b><code>pi/test-session-recall.mjs:26–43, 54–59</code></div></div>
+      </details>
+      <details class="item first" id="f2">
+        <summary><span class="no">02</span><span class="tag">Core</span><span class="topic"><b>图遍历只构建房间节点</b><small>遍历会丢弃整份跨项目连接列表，连同为它复制的名称。</small></span><span class="delta">1 → 0<small>每次遍历的多余列表</small></span><span class="chev" aria-hidden="true"></span></summary>
+        <div class="body"><dl>
+          <div><dt>现状</dt><dd><code>build()</code> 排好房间后又扫描一遍，为跨项目房间复制名称和项目列表，生成 <code>Tunnel</code>。<code>traverse()</code> 却用 <code>let (nodes, _) = …</code> 丢弃第二项，连查找不存在的房间也要做这一步。</dd></div>
+          <div><dt>最小改法</dt><dd>把已有查询和节点排序移入私有 <code>build_nodes()</code>。遍历直接取节点；公开的 <code>build()</code> 再由节点构建连接，继续服务于连接查询和统计。数据库查询次数不变。</dd></div>
+          <div><dt>行为边界</dt><dd>保持公开返回类型、房间和项目的排序、跳数及未找到时的建议。多项目共有的 <code>general</code> 仍可见，但不能成为跨项目的桥；单项目时仍能到达相邻房间。</dd></div>
+          <div><dt>如何验收</dt><dd>运行图模块的 3 个现有测试。并列路径用例中，遍历顺序仍应是 <code>origin → busy → alpha → zeta → goal</code>；连接排名仍为 <code>goal → alpha → zeta</code>。检查遍历路径不再构建连接列表。</dd></div>
+        </dl><div class="refs"><b>源码</b><code>crates/aimem-core/src/graph.rs:34–109, 172–209</code><b>测试</b><code>graph.rs:250–349</code></div></div>
+      </details>
+      <details class="item first" id="f3">
+        <summary><span class="no">03</span><span class="tag">Core</span><span class="topic"><b>共用一份数据库文本读取规则</b><small>搜索、房间图和知识图谱各自维护相同的 7 行函数。</small></span><span class="delta">3 → 1<small>相同函数定义</small></span><span class="chev" aria-hidden="true"></span></summary>
+        <div class="body"><dl>
+          <div><dt>现状 · 逐行比对相同</dt><dd>三份 <code>val_str</code> 共服务 15 个调用点。若只改了搜索模块对空值的处理，同一列在图谱和搜索中就可能显示不同结果。</dd></div>
+          <div><dt>最小改法</dt><dd>将其中一份放入 <code>db.rs</code> 的行读取辅助函数区，只在本 crate 内可见。让三个模块导入它，删掉另外两份定义，调用方不改参数。</dd></div>
+          <div><dt>行为边界</dt><dd>文本原样返回，空值或取值错误变成空串，其他类型沿用调试格式。不要改用 <code>val_to_string</code>：它传播错误、用普通格式输出数字，对二进制值也有不同处理。</dd></div>
+          <div><dt>如何验收</dt><dd>重跑限定范围的全文搜索、跨项目房间遍历和知识图谱往返测试。补测文本、空值、整数和越界列，逐一比较输出，尤其要区分整数的调试文本与普通数字串。</dd></div>
+        </dl><div class="refs"><b>源码 · crates/aimem-core/src/</b><code>search.rs:694–729</code><code>graph.rs:47–54, 222–228</code><code>knowledge.rs:260–287</code><code>db.rs:655–663</code></div></div>
+      </details>
+      <details class="item first" id="f4">
+        <summary><span class="no">04</span><span class="tag">Codes</span><span class="topic"><b>写入和迁移共用同一份房间名单</b><small>避免 MCP 允许写入的记录，后来却无法通过命令行迁移。</small></span><span class="delta">2 → 1<small>允许名单定义</small></span><span class="chev" aria-hidden="true"></span></summary>
+        <div class="body"><dl>
+          <div><dt>现状</dt><dd>Codes 的 MCP 写入和命令行迁移分别判断房间是否为 <code>experience</code> 或 <code>commits</code>。两处现在一致，但修改一处不会自动更新另一处。</dd></div>
+          <div><dt>最小改法</dt><dd>在已有的 <code>portable_source</code> 旁加一个只判断房间名的函数。替换两处 <code>matches!</code> 条件，仍在两个入口分别执行，保留各自的错误文本与判断顺序。</dd></div>
+          <div><dt>行为边界</dt><dd>来源标签、项目 UUID 和 Wing 必须仍匹配。写入按来源与房间去重；迁移仍拒绝含向量、图谱或多模态内容的数据，不覆盖已有文件。</dd></div>
+          <div><dt>如何验收</dt><dd>确认两种合法房间都能写入和迁移。再测试两种应被拒绝的情况：不在名单中的房间、合法房间配错项目。重跑 Codes 往返测试和 Pi 的合并、拆分与提交重试流程。</dd></div>
+        </dl><div class="refs"><b>源码 · crates/aimem-cli/src/</b><code>codes.rs:93–151</code><code>mcp/memory_tools.rs:174–189</code><b>测试</b><code>codes.rs:313–365</code><code>pi/test-slash.py:226–245, 269–281</code></div></div>
+      </details>
+      <details class="item later" id="f5">
+        <summary><span class="no">05</span><span class="tag">MCP</span><span class="topic"><b>共用 ID 中的名称清洗函数</b><small>统一字符转换，不统一普通记忆和开发经验的 ID 格式。</small></span><span class="delta">2 → 1<small>清洗函数</small></span><span class="chev" aria-hidden="true"></span></summary>
+        <div class="body"><dl>
+          <div><dt>现状 · 函数体相同</dt><dd><code>slugish</code> 用于 Wing 和房间，<code>codex_slugish</code> 用于经验类型。两份实现各 11 行，除函数名外完全一致。改动不一致会让相同输入产生不同的名称片段。</dd></div>
+          <div><dt>最小改法</dt><dd>在现有 MCP 父模块保留一份私有函数，两个子模块直接复用。保留各自完整的 ID 构造函数，不新增模块或依赖。</dd></div>
+          <div><dt>行为边界</dt><dd>只把 ASCII 字母转成小写，保留 ASCII 数字；其他每个字符替换为一个下划线，只去掉首尾下划线。不要修改已有记录的 ID 前缀、分隔符或摘要长度。</dd></div>
+          <div><dt>如何验收</dt><dd>补测 <code>_A-é--B_ → a____b</code> 和全中文输入产生空片段。固定时间戳与输入，比对重构前后的完整 ID。重跑普通文本去重及 <code>code_record_experience_deduplicates_by_stable_fingerprint</code>。</dd></div>
+        </dl><div class="refs"><b>源码 · crates/aimem-cli/src/mcp/</b><code>memory_tools.rs:404–431</code><code>codex.rs:282–294, 420–430</code><b>测试</b><code>tests/code_tools.rs:127–147</code></div></div>
+      </details>
+      <details class="item later" id="f6">
+        <summary><span class="no">06</span><span class="tag">Pi</span><span class="topic"><b>让 Fastforward 直接调用已有函数</b><small>移除三个只做转发的函数，保留所有路径、编码和数据库检查。</small></span><span class="delta">3 → 0<small>纯转发函数</small></span><span class="chev" aria-hidden="true"></span></summary>
+        <div class="body"><dl>
+          <div><dt>现状</dt><dd><code>absolutePath</code>、<code>text</code>、<code>checkDatabase</code> 共 9 个非空行，分别把调用转给已导入的共享函数。阅读提交归档流程时，需要多跳一次才能看到真正规则。</dd></div>
+          <div><dt>最小改法</dt><dd>前两项直接使用 <code>isAbsolutePath</code> 和 <code>utf8Text</code>，或在导入时沿用旧的局部名称。数据库检查在原位置写为 <code>await checkLocalDatabase(db, "Fastforward")</code>。</dd></div>
+          <div><dt>行为边界</dt><dd>保留根目录核对、固定数据库、Git 首父链校验、文本过滤、长度限制与原有错误信息。<code>safeText</code> 会处理不适合写入的内容，不能跟着删除。</dd></div>
+          <div><dt>如何验收</dt><dd>运行 Pi RPC 脚本，检查取消、空同步、忽略二进制及过大内容、重复同步、历史重写。补测数据库文件不存在时的报错仍含 <code>Fastforward</code> 且不写记录。</dd></div>
+        </dl><div class="refs"><b>源码 · pi/</b><code>fastforward.ts:22–32, 45–86, 92–107, 141–161</code><code>local-mcp.ts:18–20, 41–50</code><b>测试</b><code>test-slash.py:141–173, 207–224</code></div></div>
+      </details>
+      <details class="item later" id="f7">
+        <summary><span class="no">07</span><span class="tag">Core</span><span class="topic"><b>删去 Core 没有使用的开发依赖声明</b><small>仅移除 Core 对 tracing-subscriber 的直接依赖，CLI 仍需要它。</small></span><span class="delta">1 → 0<small>Core 中的直接声明</small></span><span class="chev" aria-hidden="true"></span></summary>
+        <div class="body"><dl>
+          <div><dt>现状 · 依赖检查</dt><dd><code>cargo machete --with-metadata</code> 只报告了这一项。Core 的源码、测试和示例未直接引用该库，CLI 则使用它配置日志过滤和格式。</dd></div>
+          <div><dt>最小改法</dt><dd>删掉 Core 的开发依赖行，让 Cargo 离线刷新锁文件，再核对 <code>aimem-core</code> 的依赖列表。不要删除工作区或 CLI 的声明，也不要整包移出锁文件。</dd></div>
+          <div><dt>行为边界</dt><dd>Core 的 <code>tracing</code> 日志调用与 CLI 的订阅器初始化保持原样。只能算少一项直接声明，不能据此推断安装体积或整个工作区的编译时间减少。</dd></div>
+          <div><dt>如何验收</dt><dd>单独执行 <code>cargo test --locked -p aimem-core --all-targets</code> 及 <code>cargo test --locked -p aimem-core --doc</code>，避免工作区统一启用的特性掩盖问题。再运行 <code>cargo check --locked -p aimem-cli</code>。</dd></div>
+        </dl><div class="refs"><b>清单</b><code>crates/aimem-core/Cargo.toml:34–38</code><code>Cargo.lock:104–128</code><b>保留</b><code>crates/aimem-cli/Cargo.toml:25</code><code>crates/aimem-cli/src/main.rs:13, 283</code></div></div>
+      </details>
+      <details class="item later" id="f8">
+        <summary><span class="no">08</span><span class="tag">Bench</span><span class="topic"><b>让三种检索指标共用命中规则</b><small>统一判断检索结果是否相关，各项指标仍分别计分。</small></span><span class="delta">3 → 1<small>命中条件定义</small></span><span class="chev" aria-hidden="true"></span></summary>
+        <div class="body"><dl>
+          <div><dt>现状</dt><dd>命中率、首个正确结果的倒数排名和位置加权得分，都要看预期集合是否包含 <code>source_id</code> 或 <code>id</code>。这条判断写了 3 次。若某一处只检查来源 ID，同一条结果就可能在一个指标里算命中，在另一个指标里算未命中。</dd></div>
+          <div><dt>最小改法</dt><dd>在基准程序里加入局部的 <code>is_relevant(row, expected)</code>，只复用这一个布尔表达式。保留各自的 <code>any</code>、<code>find</code>、<code>filter</code>，无需把三种算法改写成一个循环。</dd></div>
+          <div><dt>行为边界</dt><dd>继续接受任一种标识。保留各自的前 k 条截断、排名起点、空集合得分和归一化方式，不改变基准结果的 JSON 字段。</dd></div>
+          <div><dt>如何验收</dt><dd>补测只有记录 ID 匹配、只有来源 ID 匹配、命中在第 k+1 位和预期为空。用仓库两组各 9 题的样本复跑关键词模式，比对排名与各项得分，排除耗时字段。</dd></div>
+        </dl><div class="refs"><b>源码</b><code>crates/aimem-bench/src/main.rs:420–425, 528–561</code><b>现有测试</b><code>main.rs:632–671</code><b>样本</b><code>benchmarks/fixtures/*.jsonl</code></div></div>
+      </details>
+    </div>
+    <p class="note"><b>如何读这些数字：</b>只有 01 做了改法对照，其余为源码计数和建议目标。03、05、06 共定位到 34 行可删的重复定义或转发代码（14 + 11 + 9），未扣除新导入、调用改写及测试，不是净减行数。</p>
+  </section>
+  <section class="keep" aria-labelledby="keep-title">
+    <h2 id="keep-title">三处看似重复，实际不能省</h2>
+    <div class="keep-grid">
+      <div><h3>交互中途的 5 个空闲检查</h3><p>输入、搜索、选择或确认期间，会话都可能转忙。即使共用判断函数，也必须在原位置重新检查，不能只在入口检查一次。</p><p class="mono">pi/inspect.ts:58, 61, 72, 80, 86</p></div>
+      <div><h3>识别数据库与准许打开</h3><p><code>is_marked</code> 只识别数据库种类。<code>verify_marker</code> 还要核对版本并解释错误。能识别的旧库不一定允许打开。</p><p class="mono">crates/aimem-cli/src/codes.rs:37–89</p></div>
+      <div><h3>普通库与 Codes 的去重范围</h3><p>普通库先在全库查找完全相同的文本；Codes 写入按项目来源和房间限定范围。同一句经验可以属于两个项目，不能把两个写入流程合成全库去重。</p><p class="mono">crates/aimem-cli/src/mcp/memory_tools.rs:110–134, 174–192</p></div>
+    </div>
+  </section>
+  <section class="checks" id="checks" aria-labelledby="checks-title">
+    <div class="line"><h2 id="checks-title">验证记录</h2><span class="rule">基线 118fa41 · 未改动产品代码</span></div>
+    <dl>
+      <div><dt><b>217</b> 组搜索对照</dt><dd>对 01，在内存中试改搜索函数，逐字比较新旧返回文本。用 6 种样本条数（0、1、4、5、6、25，另有固定的混合内容）× 3 种压缩状态（未压缩、一次、两次）× 12 条查询，覆盖空白、大小写、中英文、表情及未命中。另加 1 组 1,000 条全命中样本，共 217 组，全部一致。</dd></div>
+      <div><dt><b>995</b> 份预览可省</dt><dd>在 1,000 条已压缩的用户消息中放入同一关键词 <code>needle</code>。每生成一条命中引用时，代码调用一次 <code>getSessionId()</code>。计数由 1,000 降至 5；两版均只生成一次当前上下文列表。样本使用模拟的会话接口，计数不代表耗时、内存或模型费用的降幅。</dd></div>
+      <div><dt><b>98</b> 项 Rust 测试</dt><dd>原版本工作区全部通过：Core 41 项单元、22 项集成和性能、2 项文档测试；CLI 29 项单元、3 项标准输入输出集成；基准程序 1 项。格式检查通过。它们是后续改动的比较起点，不是对 02–08 的实施验证。</dd></div>
+      <div><dt><b>2</b> 个 Pi 测试脚本</dt><dd>Pi 1.12.0 的会话测试与隔离 RPC 测试均通过。覆盖压缩和重开、分支隔离、分页、项目绑定、提交归档、预览确认及可迁移 Codes 数据库。两套脚本均跑在原版本上。</dd></div>
+    </dl>
+    <p class="note"><b>范围与限制：</b>AiMem 为本地 AI 助手存储、检索项目记忆。按单人本地开发、长会话与跨机器迁移评估，重点读了 Rust 核心、命令行与 MCP、Pi 扩展和基准计分路径。未逐行审计所有文件，未测真实长会话时延、线上模型或多进程压力。建议按编号单独提交，每次先补边界用例，再复跑基线。</p>
+    <details class="commands"><summary>复跑基线的命令</summary><pre><code>cargo fmt --check
+cargo test --workspace --locked --offline -- --include-ignored
+cargo machete --with-metadata
+PI_PACKAGE_DIR="&lt;Pi 安装包目录&gt;" node pi/test-session-recall.mjs
+AIMEM_BIN="$PWD/target/debug/aimem" python3 pi/test-slash.py</code></pre><p class="note">在项目根目录运行。离线模式需要已缓存的依赖；Pi 脚本需要已安装的 Pi、Node.js 和 Python。将占位符换成 Pi 包目录；若指定了其他构建目录，替换 aimem 路径。依赖扫描会报告 07。搜索对照是独立的内存试验，不包含在这些命令中。</p></details>
+  </section>
+</main>
+<footer class="wrap"><div class="terms"><span>AiMem　/　工程审阅　·　<span class="mono">118fa41</span></span><a href="#top">回到顶部 ↑</a></div></footer>
+<script>
+const items = [...document.querySelectorAll('.item')];
+const tabs = [...document.querySelectorAll('[data-filter]')];
+const expand = document.getElementById('expand');
+function sync() {
+  const shown = items.filter(item => !item.hidden);
+  document.getElementById('count').textContent = String(shown.length).padStart(2, '0');
+  expand.textContent = shown.every(item => item.open) ? '全部收起' : '全部展开';
+}
+for (const tab of tabs) tab.addEventListener('click', () => {
+  for (const btn of tabs) btn.setAttribute('aria-pressed', String(btn === tab));
+  for (const item of items) item.hidden = tab.dataset.filter !== 'all' && !item.classList.contains(tab.dataset.filter);
+  document.getElementById('status').textContent = `显示 ${items.filter(item => !item.hidden).length} 项建议`;
+  sync();
+});
+for (const item of items) item.addEventListener('toggle', sync);
+expand.addEventListener('click', () => {
+  const open = items.some(item => !item.hidden && !item.open);
+  for (const item of items) if (!item.hidden) item.open = open;
+  sync();
+});
+const allDetails = [...document.querySelectorAll('details')];
+let previous;
+window.addEventListener('beforeprint', () => {
+  if (previous) return;
+  previous = allDetails.map(item => [item.open, item.hidden]);
+  for (const item of allDetails) { item.open = true; item.hidden = false; }
+  sync();
+});
+window.addEventListener('afterprint', () => {
+  if (!previous) return;
+  allDetails.forEach((item, i) => { [item.open, item.hidden] = previous[i]; });
+  previous = null;
+  sync();
+});
+document.getElementById('print').addEventListener('click', () => window.print());
+document.documentElement.classList.add('js');
+</script>
+</body>
+</html>
