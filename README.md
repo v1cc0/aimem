@@ -9,19 +9,21 @@ AiMem gives AI agents local, searchable memory. It stores project notes, convers
 
 ## Install
 
-From the repository root (Rust 1.95+), install the default Plain CLI without model dependencies:
+Download a Linux Plain archive from the [0.6.5 release](https://github.com/v1cc0/aimem/releases/tag/v0.6.5): **x86_64 GNU** requires glibc 2.34 or newer; **aarch64 musl** is statically linked. Extract the archive and put `aimem` in a directory on your `PATH`.
+
+Or install the default Plain CLI from crates.io with Rust 1.95 or newer. Plain has no model dependencies:
 
 ```bash
-cargo install --locked --path crates/aimem-cli
+cargo install aimem-cli --version 0.6.5 --locked
 ```
 
-To build with local ONNX and Gemini support, use the `rag` feature. Building does not replace an installed `aimem`.
+For local ONNX and Gemini support, install with the `rag` feature:
 
 ```bash
-cargo build --release --features rag
-# After 0.6.5 is published:
 cargo install aimem-cli --version 0.6.5 --locked --features rag
 ```
+
+To install Plain from source, run `cargo install --locked --path crates/aimem-cli` from the repository root.
 
 ### Pi extension (`pi-aimem`)
 
@@ -112,7 +114,7 @@ The `code_*` tools store and retrieve records you submit explicitly, such as rep
 ## Rust library
 
 ```bash
-cargo add aimem-core@0.6.0 anyhow
+cargo add aimem-core@0.6.5 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 

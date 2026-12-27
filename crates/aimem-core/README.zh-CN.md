@@ -1,6 +1,6 @@
 # aimem-core
 
-**语言 / Language / 言語：** [English](https://github.com/v1cc0/aimem/blob/v0.6.0/crates/aimem-core/README.md) | 简体中文 | [日本語](https://github.com/v1cc0/aimem/blob/v0.6.0/crates/aimem-core/README.ja.md)
+**语言 / Language / 言語：** [English](https://github.com/v1cc0/aimem/blob/v0.6.5/crates/aimem-core/README.md) | 简体中文 | [日本語](https://github.com/v1cc0/aimem/blob/v0.6.5/crates/aimem-core/README.ja.md)
 
 `aimem-core` 是 AiMem 的 Rust 核心库。
 
@@ -23,7 +23,7 @@ EmbeddingGemma 2 ONNX Q8 使用 768 维向量。迁移 MiniLM 数据库时，请
 
 需要 Rust 1.95 或更新版本。示例还会用到 Tokio 和 Anyhow。
 
-0.6.5 发布后，可按以下方式添加 Plain 版库。要运行后面的向量示例，还需执行 `cargo add aimem-core@0.6.5 --features rag`。
+按以下方式添加 Plain 版库。要运行后面的向量示例，还需执行 `cargo add aimem-core@0.6.5 --features rag`。
 
 ```bash
 cargo add aimem-core@0.6.5 anyhow

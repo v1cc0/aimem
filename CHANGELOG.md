@@ -2,9 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.6.5] - Unreleased
+## [0.6.5] - 2026-12-27
 
 This is the final SemVer release. Subsequent releases use calendar versioning.
+
+### Install
+
+- **Linux x86-64** (glibc 2.34+): `aimem-v0.6.5-x86_64-unknown-linux-gnu.tar.gz`.
+- **Linux ARM64** (static musl): `aimem-v0.6.5-aarch64-unknown-linux-musl.tar.gz`. Tested under QEMU, not on native ARM hardware.
+- Both archives contain the Plain CLI and MCP server. Download the matching archive and `SHA256SUMS` from [GitHub Releases](https://github.com/v1cc0/aimem/releases/tag/v0.6.5). Run `sha256sum --check --ignore-missing SHA256SUMS` in the download directory, extract the verified archive and put `aimem` on your `PATH`. Check `aimem --version`.
+- **Cargo** (Rust 1.95+): `cargo install aimem-cli --version 0.6.5 --locked`. Append `--features rag` for model support.
 
 ### Breaking changes
 

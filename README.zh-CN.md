@@ -9,19 +9,21 @@ AiMem 为 AI 助手提供可搜索的本地记忆。它用 Turso 数据库存储
 
 ## 安装
 
-在仓库根目录安装默认的 Plain 版 CLI（需要 Rust 1.95 或更新版本），无需模型依赖：
+从 [0.6.5 发布页](https://github.com/v1cc0/aimem/releases/tag/v0.6.5)下载 Linux Plain 版压缩包：**x86_64 GNU** 版需要 glibc 2.34 或更新版本；**aarch64 musl** 版为静态链接。解压后，将 `aimem` 放入 `PATH` 中的目录。
+
+也可以使用 Rust 1.95 或更新版本从 crates.io 安装默认的 Plain 版 CLI。Plain 版不需要模型依赖：
 
 ```bash
-cargo install --locked --path crates/aimem-cli
+cargo install aimem-cli --version 0.6.5 --locked
 ```
 
-如需本地 ONNX 和 Gemini 支持，在仓库根目录启用 `rag` 构建。构建不会替换已安装的 `aimem`。
+如需本地 ONNX 和 Gemini 支持，安装时启用 `rag` feature：
 
 ```bash
-cargo build --release --features rag
-# 0.6.5 发布后，也可安装 crates.io 上启用 RAG 的版本：
 cargo install aimem-cli --version 0.6.5 --locked --features rag
 ```
+
+如需从源码安装 Plain 版，请在仓库根目录运行 `cargo install --locked --path crates/aimem-cli`。
 
 ### Pi 扩展（`pi-aimem`）
 
@@ -112,7 +114,7 @@ plain 模式使用关键词搜索，只检查文本完全相同的重复项。�
 ## Rust 库
 
 ```bash
-cargo add aimem-core@0.6.0 anyhow
+cargo add aimem-core@0.6.5 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 

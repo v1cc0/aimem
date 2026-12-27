@@ -1,28 +1,28 @@
 # aimem-cli
 
-[English](https://github.com/v1cc0/aimem/blob/v0.6.0/crates/aimem-cli/README.md) | [简体中文](https://github.com/v1cc0/aimem/blob/v0.6.0/crates/aimem-cli/README.zh-CN.md) | **日本語**
+[English](https://github.com/v1cc0/aimem/blob/v0.6.5/crates/aimem-cli/README.md) | [简体中文](https://github.com/v1cc0/aimem/blob/v0.6.5/crates/aimem-cli/README.zh-CN.md) | **日本語**
 
 `aimem` は、AiMem のローカルメモリを使うコマンドラインツールで、標準入出力で通信する MCP サーバーとしても動作します。
 
 ## インストール
 
-ビルドには Rust 1.95 以降が必要です。0.6.5 は準備中で、まだ公開されていません。既定の Plain ビルドは現在のソースチェックアウトからインストールします。
+Rust 1.95 以降を使って、既定の Plain 版を crates.io からインストールします。
 
 ```bash
-cargo install --locked --path crates/aimem-cli
+cargo install aimem-cli --version 0.6.5 --locked
 ```
 
-ローカル ONNX と Gemini の RAG 依存関係を有効にするには、`crates/aimem-cli` ディレクトリで実行します。
+ローカル ONNX と Gemini を使うには、`rag` feature を有効にしてインストールします。
 
 ```bash
-cargo build --release --features rag
-# 0.6.5 公開後:
 cargo install aimem-cli --version 0.6.5 --locked --features rag
 ```
 
+ソースから Plain 版をインストールするには、リポジトリのルートで `cargo install --locked --path crates/aimem-cli` を実行してください。
+
 ## コマンドラインで使う
 
-取り込むプロジェクトのルートに `aimem.yaml` を作成し、`wing` の名前を指定します。`--no-embed` を付けると、テキストだけを取り込めます。[プロジェクト設定の例](https://github.com/v1cc0/aimem/blob/v0.6.0/README.ja.md#クイックスタート)
+取り込むプロジェクトのルートに `aimem.yaml` を作成し、`wing` の名前を指定します。`--no-embed` を付けると、テキストだけを取り込めます。[プロジェクト設定の例](https://github.com/v1cc0/aimem/blob/v0.6.5/README.ja.md#クイックスタート)
 
 ```bash
 aimem mine /path/to/project --no-embed
@@ -51,7 +51,7 @@ plain モードを明示するには `"args"` を `["--mcp", "--plain"]` に、R
 
 plain モードではキーワード検索を行い、重複の判定にはテキストの完全一致だけを使います。埋め込みモデルのダウンロードや読み込み、推論は行わず、新しいベクトルも生成しません。どちらのモードもメモリパレスに同じローカルデータベースを使い、既存のベクトルはそのまま残ります。RAG モードの初回利用時には、ローカルモデルがダウンロードされることがあります。plain モードで追加した記録も RAG モードでキーワード検索できますが、切り替えてもそれらのベクトルは自動生成されません。`aimem mine` と `aimem search` を直接実行したときの動作は変わりません。
 
-CLI と MCP サーバーは同じデータベースを使います。既定のパスは `~/.aimem/aimem.db` です。別のファイルを使うには、`AIMEM_DB_PATH` または `--db-path /path/to/aimem.db` を指定します。[MCP ツール一覧（0.6.0）](https://github.com/v1cc0/aimem/blob/v0.6.0/README.ja.md#mcp)
+CLI と MCP サーバーは同じデータベースを使います。既定のパスは `~/.aimem/aimem.db` です。別のファイルを使うには、`AIMEM_DB_PATH` または `--db-path /path/to/aimem.db` を指定します。[MCP ツール一覧（0.6.5）](https://github.com/v1cc0/aimem/blob/v0.6.5/README.ja.md#mcp)
 
 ## 更新
 

@@ -9,19 +9,21 @@ AiMem は、AI エージェント向けの検索可能なローカルメモリ�
 
 ## インストール
 
-リポジトリのルートで、モデル依存関係のない既定の Plain 版 CLI をインストールします（Rust 1.95 以降）。
+[0.6.5 のリリースページ](https://github.com/v1cc0/aimem/releases/tag/v0.6.5)から Linux 向けの Plain 版アーカイブをダウンロードします。**x86_64 GNU** 版には glibc 2.34 以降が必要です。**aarch64 musl** 版は静的リンクされています。アーカイブを展開し、`aimem` を `PATH` に含まれるディレクトリに置いてください。
+
+Rust 1.95 以降を使って、モデル依存関係のない既定の Plain 版 CLI を crates.io からインストールすることもできます。
 
 ```bash
-cargo install --locked --path crates/aimem-cli
+cargo install aimem-cli --version 0.6.5 --locked
 ```
 
-ローカル ONNX と Gemini を使うには、リポジトリのルートで `rag` を有効にしてビルドします。インストール済みの `aimem` は置き換わりません。
+ローカル ONNX と Gemini を使うには、`rag` feature を有効にしてインストールします。
 
 ```bash
-cargo build --release --features rag
-# 0.6.5 公開後は、crates.io から RAG ビルドをインストールできます:
 cargo install aimem-cli --version 0.6.5 --locked --features rag
 ```
+
+ソースから Plain 版をインストールするには、リポジトリのルートで `cargo install --locked --path crates/aimem-cli` を実行してください。
 
 ### Pi 拡張機能（`pi-aimem`）
 
@@ -112,7 +114,7 @@ plain モードではキーワード検索を行い、重複の判定にはテ�
 ## Rust ライブラリ
 
 ```bash
-cargo add aimem-core@0.6.0 anyhow
+cargo add aimem-core@0.6.5 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 

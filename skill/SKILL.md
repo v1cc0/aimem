@@ -9,13 +9,15 @@ A **wing** is a collection, usually a project. A **room** is a topic within that
 
 ## Install
 
-Version 0.6.5 is being prepared and is not published yet. The default Plain build needs no model dependencies. From an AiMem source checkout, install the CLI and MCP server with:
+Install the default Plain CLI and MCP server from crates.io. Plain has no model dependencies:
 
 ```bash
-cargo install --locked --path crates/aimem-cli
+cargo install aimem-cli --version 0.6.5 --locked
 ```
 
-To enable local ONNX and Gemini RAG dependencies, run `cargo build --release --features rag` from `crates/aimem-cli`. After 0.6.5 is published, the equivalent crates.io install is `cargo install aimem-cli --version 0.6.5 --locked --features rag`. Even with that feature, MCP starts in Plain mode; pass `--mcp --rag` to enable RAG.
+To enable local ONNX and Gemini dependencies, install with `cargo install aimem-cli --version 0.6.5 --locked --features rag`. MCP still starts in Plain mode; pass `--mcp --rag` to enable RAG.
+
+To install Plain from source, run `cargo install --locked --path crates/aimem-cli` from the repository root.
 
 ## Connect and check
 
