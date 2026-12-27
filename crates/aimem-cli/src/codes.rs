@@ -178,10 +178,10 @@ fn exact(a: &Drawer, b: &Drawer) -> bool {
 }
 
 pub async fn transfer(output: &Path, inputs: &[PathBuf], project: Option<&str>) -> Result<()> {
-    if let Some(project) = project {
-        if !canonical_uuid(project) {
-            bail!("--project requires a canonical lowercase UUID");
-        }
+    if let Some(project) = project
+        && !canonical_uuid(project)
+    {
+        bail!("--project requires a canonical lowercase UUID");
     }
     if occupied(output) {
         bail!(
@@ -336,7 +336,7 @@ mod tests {
         db.insert_drawer(&commit, None).await?;
         drop(db);
         let output = dir.path().join("split.db");
-        transfer(&output, &[input.clone()], Some(uuid)).await?;
+        transfer(&output, std::slice::from_ref(&input), Some(uuid)).await?;
         let copied = portable_drawers(&output).await?;
         assert_eq!(copied.len(), 2);
         assert!(copied.iter().any(|copy| exact(copy, &drawer)));

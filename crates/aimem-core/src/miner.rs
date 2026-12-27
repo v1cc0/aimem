@@ -212,8 +212,10 @@ impl Miner {
             files
         };
 
-        let mut stats = MineStats::default();
-        stats.files_scanned = files.len();
+        let mut stats = MineStats {
+            files_scanned: files.len(),
+            ..Default::default()
+        };
 
         for filepath in &files {
             let source = filepath.to_string_lossy().to_string();
@@ -410,11 +412,11 @@ pub fn detect_room(
             (score, r.name.as_str())
         })
         .collect();
-    scores.sort_by(|a, b| b.0.cmp(&a.0));
-    if let Some((score, name)) = scores.first() {
-        if *score > 0 {
-            return name.to_string();
-        }
+    scores.sort_by_key(|a| std::cmp::Reverse(a.0));
+    if let Some((score, name)) = scores.first()
+        && *score > 0
+    {
+        return name.to_string();
     }
 
     "general".to_string()

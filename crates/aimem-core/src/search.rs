@@ -334,8 +334,10 @@ impl Searcher {
         let candidate_limit = limit
             .saturating_mul(KEYWORD_FALLBACK_CANDIDATE_MULTIPLIER)
             .max(limit)
-            .max(KEYWORD_FALLBACK_MIN_CANDIDATES)
-            .min(KEYWORD_FALLBACK_MAX_CANDIDATES);
+            .clamp(
+                KEYWORD_FALLBACK_MIN_CANDIDATES,
+                KEYWORD_FALLBACK_MAX_CANDIDATES,
+            );
         let sql = build_keyword_fallback_sql(wing, room);
 
         let mut rows = match (wing, room) {
@@ -578,10 +580,8 @@ fn keyword_tokens(query: &str) -> Vec<String> {
         tokens.extend(char_ngrams(&compact, 3));
     }
 
-    if tokens.is_empty() {
-        if !compact.is_empty() {
-            tokens.push(compact);
-        }
+    if tokens.is_empty() && !compact.is_empty() {
+        tokens.push(compact);
     }
     tokens.sort();
     tokens.dedup();
@@ -604,7 +604,7 @@ fn like_match_score(drawer: &Drawer, query: &str) -> f32 {
     let tokens = keyword_tokens(query);
 
     let mut score = 0.0;
-    if !normalized_query.is_empty() && haystack.contains(&normalized_query) {
+    if !normalized_query.is_empty() && haystack.contains(normalized_query) {
         score += 2.0;
     }
 

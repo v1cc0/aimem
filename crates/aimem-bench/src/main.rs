@@ -493,17 +493,17 @@ fn render_session(session: &BenchSession) -> String {
         .collect::<Vec<_>>();
 
     for attachment in &session.attachments {
-        if let Some(truth_text) = attachment.truth_text.as_deref() {
-            if !truth_text.trim().is_empty() {
-                rendered.push(format!(
-                    "attachment {} {} {} {}: {}",
-                    attachment.source_id,
-                    attachment.kind,
-                    attachment.mime,
-                    attachment.path.as_deref().unwrap_or(""),
-                    truth_text.trim()
-                ));
-            }
+        if let Some(truth_text) = attachment.truth_text.as_deref()
+            && !truth_text.trim().is_empty()
+        {
+            rendered.push(format!(
+                "attachment {} {} {} {}: {}",
+                attachment.source_id,
+                attachment.kind,
+                attachment.mime,
+                attachment.path.as_deref().unwrap_or(""),
+                truth_text.trim()
+            ));
         }
     }
 

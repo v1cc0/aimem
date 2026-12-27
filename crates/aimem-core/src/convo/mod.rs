@@ -97,8 +97,10 @@ impl ConvoMiner {
             files
         };
 
-        let mut stats = ConvoMineStats::default();
-        stats.files_scanned = files.len();
+        let mut stats = ConvoMineStats {
+            files_scanned: files.len(),
+            ..Default::default()
+        };
 
         for filepath in &files {
             let source = filepath.to_string_lossy().to_string();

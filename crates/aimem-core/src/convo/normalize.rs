@@ -24,14 +24,13 @@ pub fn normalize_content(content: &str, path: &Path) -> String {
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
 
-    if ext == "json"
+    if (ext == "json"
         || ext == "jsonl"
         || content.trim_start().starts_with('{')
-        || content.trim_start().starts_with('[')
+        || content.trim_start().starts_with('['))
+        && let Some(normalized) = try_normalize_json(content)
     {
-        if let Some(normalized) = try_normalize_json(content) {
-            return normalized;
-        }
+        return normalized;
     }
 
     content.to_string()

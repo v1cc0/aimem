@@ -91,10 +91,10 @@ impl KnowledgeGraph {
                 ],
             )
             .await?;
-        if let Some(row) = existing.next().await? {
-            if let Ok(turso::Value::Text(id)) = row.get_value(0) {
-                return Ok(id);
-            }
+        if let Some(row) = existing.next().await?
+            && let Ok(turso::Value::Text(id)) = row.get_value(0)
+        {
+            return Ok(id);
         }
 
         let now = chrono::Utc::now().to_rfc3339();

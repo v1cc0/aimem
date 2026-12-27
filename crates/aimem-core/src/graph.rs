@@ -185,7 +185,7 @@ impl AimemGraph {
         if let Some(wb) = wing_b {
             tunnels.retain(|t| t.wings.iter().any(|wing| wing == wb));
         }
-        tunnels.sort_by(|a, b| b.drawer_count.cmp(&a.drawer_count));
+        tunnels.sort_by_key(|a| std::cmp::Reverse(a.drawer_count));
         tunnels.truncate(50);
         Ok(tunnels)
     }
@@ -193,7 +193,7 @@ impl AimemGraph {
     /// Graph summary statistics.
     pub async fn stats(&self) -> Result<serde_json::Value, GraphError> {
         let (nodes, mut tunnels) = self.build().await?;
-        tunnels.sort_by(|a, b| b.drawer_count.cmp(&a.drawer_count));
+        tunnels.sort_by_key(|a| std::cmp::Reverse(a.drawer_count));
         let mut rooms_per_wing: HashMap<&str, usize> = HashMap::new();
         for node in &nodes {
             for wing in &node.wings {

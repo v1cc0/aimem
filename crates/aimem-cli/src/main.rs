@@ -224,22 +224,6 @@ async fn run() -> Result<()> {
     if codes_mode && rag {
         bail!("--codes cannot be combined with --rag");
     }
-    let command = match command {
-        Some(Command::Codes(args)) => {
-            return match args.command {
-                CodesCommand::Merge { output, input } => {
-                    codes::transfer(&output, &input, None).await
-                }
-                CodesCommand::Split {
-                    input,
-                    project,
-                    output,
-                } => codes::transfer(&output, &[input], Some(&project)).await,
-                CodesCommand::Projects { input } => codes::projects(&input).await,
-            };
-        }
-        other => other,
-    };
     if codes_mode
         && matches!(
             command,
@@ -249,16 +233,28 @@ async fn run() -> Result<()> {
         bail!("--codes supports status and Plain MCP; use `aimem codes` to transfer records");
     }
 
-    init_tracing(verbose)?;
-    let runtime = load_runtime(db_path.as_deref(), codes_mode).await?;
+    // Codes transfers use explicit files and must not open the default database.
+    let runtime = async {
+        init_tracing(verbose)?;
+        load_runtime(db_path.as_deref(), codes_mode).await
+    };
 
     match command {
-        Some(Command::Mine(args)) => cmd_mine(runtime, args).await,
-        Some(Command::Search(args)) => cmd_search(runtime, args).await,
-        Some(Command::WakeUp(args)) => cmd_wake_up(runtime, args).await,
-        Some(Command::Status) => cmd_status(runtime, codes_mode).await,
-        Some(Command::Codes(_)) => unreachable!("transfer handled before runtime setup"),
+        Some(Command::Mine(args)) => cmd_mine(runtime.await?, args).await,
+        Some(Command::Search(args)) => cmd_search(runtime.await?, args).await,
+        Some(Command::WakeUp(args)) => cmd_wake_up(runtime.await?, args).await,
+        Some(Command::Status) => cmd_status(runtime.await?, codes_mode).await,
+        Some(Command::Codes(args)) => match args.command {
+            CodesCommand::Merge { output, input } => codes::transfer(&output, &input, None).await,
+            CodesCommand::Split {
+                input,
+                project,
+                output,
+            } => codes::transfer(&output, &[input], Some(&project)).await,
+            CodesCommand::Projects { input } => codes::projects(&input).await,
+        },
         None => {
+            let runtime = runtime.await?;
             let mode = if rag {
                 mcp::Mode::Rag
             } else {

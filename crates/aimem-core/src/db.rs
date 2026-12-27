@@ -441,20 +441,19 @@ impl AimemDb {
         let mut provider = self.meta_value("embedding_provider").await?;
         let mut model = self.meta_value("embedding_model").await?;
 
-        if let Some(dim) = dimension {
-            if let Some((inferred_provider, inferred_model)) =
+        if let Some(dim) = dimension
+            && let Some((inferred_provider, inferred_model)) =
                 Self::infer_profile_from_dimension(dim)
-            {
-                if provider.is_none() {
-                    self.set_meta_value("embedding_provider", inferred_provider)
-                        .await?;
-                    provider = Some(inferred_provider.to_string());
-                }
-                if model.is_none() {
-                    self.set_meta_value("embedding_model", inferred_model)
-                        .await?;
-                    model = Some(inferred_model.to_string());
-                }
+        {
+            if provider.is_none() {
+                self.set_meta_value("embedding_provider", inferred_provider)
+                    .await?;
+                provider = Some(inferred_provider.to_string());
+            }
+            if model.is_none() {
+                self.set_meta_value("embedding_model", inferred_model)
+                    .await?;
+                model = Some(inferred_model.to_string());
             }
         }
 
@@ -467,13 +466,13 @@ impl AimemDb {
 
     /// Validate that a query vector matches the store dimension when known.
     pub async fn assert_embedding_dimension(&self, dim: usize) -> DbResult<()> {
-        if let Some(expected) = self.embedding_dimension().await? {
-            if expected != dim {
-                return Err(DbError::EmbeddingDimensionMismatch {
-                    expected,
-                    actual: dim,
-                });
-            }
+        if let Some(expected) = self.embedding_dimension().await?
+            && expected != dim
+        {
+            return Err(DbError::EmbeddingDimensionMismatch {
+                expected,
+                actual: dim,
+            });
         }
         Ok(())
     }
@@ -485,24 +484,24 @@ impl AimemDb {
         model: &str,
     ) -> DbResult<()> {
         let profile = self.embedding_profile().await?;
-        if let Some(expected) = profile.dimension {
-            if expected != dim {
-                return Err(DbError::EmbeddingDimensionMismatch {
-                    expected,
-                    actual: dim,
-                });
-            }
+        if let Some(expected) = profile.dimension
+            && expected != dim
+        {
+            return Err(DbError::EmbeddingDimensionMismatch {
+                expected,
+                actual: dim,
+            });
         }
 
-        if let (Some(expected_provider), Some(expected_model)) = (profile.provider, profile.model) {
-            if expected_provider != provider || expected_model != model {
-                return Err(DbError::EmbeddingModelMismatch {
-                    expected_provider,
-                    expected_model,
-                    actual_provider: provider.to_string(),
-                    actual_model: model.to_string(),
-                });
-            }
+        if let (Some(expected_provider), Some(expected_model)) = (profile.provider, profile.model)
+            && (expected_provider != provider || expected_model != model)
+        {
+            return Err(DbError::EmbeddingModelMismatch {
+                expected_provider,
+                expected_model,
+                actual_provider: provider.to_string(),
+                actual_model: model.to_string(),
+            });
         }
 
         Ok(())
@@ -530,26 +529,25 @@ impl AimemDb {
         model: &str,
     ) -> DbResult<()> {
         let profile = self.embedding_profile().await?;
-        if let Some(expected) = profile.dimension {
-            if expected != dim {
-                return Err(DbError::EmbeddingDimensionMismatch {
-                    expected,
-                    actual: dim,
-                });
-            }
+        if let Some(expected) = profile.dimension
+            && expected != dim
+        {
+            return Err(DbError::EmbeddingDimensionMismatch {
+                expected,
+                actual: dim,
+            });
         }
 
         if let (Some(expected_provider), Some(expected_model)) =
             (profile.provider.clone(), profile.model.clone())
+            && (expected_provider != provider || expected_model != model)
         {
-            if expected_provider != provider || expected_model != model {
-                return Err(DbError::EmbeddingModelMismatch {
-                    expected_provider,
-                    expected_model,
-                    actual_provider: provider.to_string(),
-                    actual_model: model.to_string(),
-                });
-            }
+            return Err(DbError::EmbeddingModelMismatch {
+                expected_provider,
+                expected_model,
+                actual_provider: provider.to_string(),
+                actual_model: model.to_string(),
+            });
         }
 
         self.set_meta_value("embedding_dim", &dim.to_string())

@@ -38,10 +38,10 @@ fn codex_rank_score(drawer: &Drawer, query: &str, repo_path: &str, language: Opt
     if drawer.wing == CODEX_INCIDENT_WING || drawer.room == "incident" {
         score += 250;
     }
-    if let Some(language) = language {
-        if drawer.content.contains(&format!("language: {language}")) {
-            score += 150;
-        }
+    if let Some(language) = language
+        && drawer.content.contains(&format!("language: {language}"))
+    {
+        score += 150;
     }
     score += codex_keyword_overlap(query, &drawer.content) as i64 * 20;
     score
@@ -253,10 +253,8 @@ fn read_git_remote(root: &Path) -> Option<String> {
             in_origin = trimmed == r#"[remote "origin"]"#;
             continue;
         }
-        if in_origin {
-            if let Some(url) = trimmed.strip_prefix("url =") {
-                return Some(url.trim().to_string());
-            }
+        if in_origin && let Some(url) = trimmed.strip_prefix("url =") {
+            return Some(url.trim().to_string());
         }
     }
     None
@@ -341,10 +339,10 @@ pub(crate) fn format_codex_card(
     lines.push(format!("created_at: {filed_at}"));
 
     for key in scalar_keys {
-        if let Some(value) = arguments.get(*key).and_then(Value::as_str) {
-            if !value.is_empty() {
-                lines.push(format!("{key}: {}", sanitize_codex_value(value)));
-            }
+        if let Some(value) = arguments.get(*key).and_then(Value::as_str)
+            && !value.is_empty()
+        {
+            lines.push(format!("{key}: {}", sanitize_codex_value(value)));
         }
     }
 
@@ -357,28 +355,28 @@ pub(crate) fn format_codex_card(
         "changed_files",
         "next_steps",
     ] {
-        if let Some(items) = string_array(arguments.get(key)) {
-            if !items.is_empty() {
-                lines.push(format!("{key}:"));
-                for item in items {
-                    lines.push(format!("  - {}", sanitize_codex_value(&item)));
-                }
+        if let Some(items) = string_array(arguments.get(key))
+            && !items.is_empty()
+        {
+            lines.push(format!("{key}:"));
+            for item in items {
+                lines.push(format!("  - {}", sanitize_codex_value(&item)));
             }
         }
     }
 
     lines.push("---".to_string());
-    if let Some(details) = arguments.get("details").and_then(Value::as_str) {
-        if !details.is_empty() {
-            lines.push("Details:".to_string());
-            lines.push(sanitize_codex_value(details));
-        }
+    if let Some(details) = arguments.get("details").and_then(Value::as_str)
+        && !details.is_empty()
+    {
+        lines.push("Details:".to_string());
+        lines.push(sanitize_codex_value(details));
     }
-    if let Some(rule) = arguments.get("future_rule").and_then(Value::as_str) {
-        if !rule.is_empty() {
-            lines.push("Future Codex rule:".to_string());
-            lines.push(format!("- {}", sanitize_codex_value(rule)));
-        }
+    if let Some(rule) = arguments.get("future_rule").and_then(Value::as_str)
+        && !rule.is_empty()
+    {
+        lines.push("Future Codex rule:".to_string());
+        lines.push(format!("- {}", sanitize_codex_value(rule)));
     }
 
     lines.join("\n")

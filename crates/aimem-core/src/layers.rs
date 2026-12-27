@@ -280,6 +280,10 @@ impl MemoryStack {
 
     /// File a new memory with a caller-supplied stable drawer ID and optional metadata.
     /// Returns `true` when a new drawer row was inserted and `false` when the ID already existed.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Preserve the published positional API; batch callers use DrawerFilingRequest."
+    )]
     pub async fn file_drawer_with_id(
         &self,
         id: &str,
@@ -291,16 +295,12 @@ impl MemoryStack {
         chunk_index: i64,
         agent: &str,
     ) -> Result<bool, LayerError> {
-        let request = build_filing_request(
-            id,
-            wing,
-            room,
-            content,
-            parts,
-            source_file,
-            chunk_index,
-            agent,
-        );
+        let mut request = DrawerFilingRequest::new(id, wing, room, content, agent)
+            .with_parts(parts)
+            .with_chunk_index(chunk_index);
+        if let Some(source_file) = source_file {
+            request = request.with_source_file(source_file);
+        }
         let mut results = self.file_drawers_with_ids(&[request]).await?;
         Ok(results.pop().unwrap_or(false))
     }
@@ -432,25 +432,6 @@ impl MemoryStack {
             "rooms": rooms.into_iter().map(|(r, c)| serde_json::json!({"room": r, "count": c})).collect::<Vec<_>>(),
         }))
     }
-}
-
-fn build_filing_request(
-    id: &str,
-    wing: &str,
-    room: &str,
-    content: String,
-    parts: Vec<crate::types::ContentPart>,
-    source_file: Option<&str>,
-    chunk_index: i64,
-    agent: &str,
-) -> DrawerFilingRequest {
-    let mut request = DrawerFilingRequest::new(id, wing, room, content, agent)
-        .with_parts(parts)
-        .with_chunk_index(chunk_index);
-    if let Some(source_file) = source_file {
-        request = request.with_source_file(source_file);
-    }
-    request
 }
 
 fn parts_for_embedding(request: &DrawerFilingRequest) -> Vec<crate::types::ContentPart> {

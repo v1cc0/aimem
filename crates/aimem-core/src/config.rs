@@ -133,9 +133,9 @@ impl Config {
 
 /// Simple `~` expansion (no full shell expansion needed).
 fn shellexpand(s: &str) -> String {
-    if s.starts_with("~/") {
+    if let Some(rest) = s.strip_prefix("~/") {
         let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-        format!("{}/{}", home, &s[2..])
+        format!("{home}/{rest}")
     } else {
         s.to_string()
     }
