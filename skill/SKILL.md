@@ -7,6 +7,16 @@ description: Use AiMem MCP to recall, file, or remove project memories and codin
 
 A **wing** is a collection, usually a project. A **room** is a topic within that wing. A **drawer** is one stored text record with an ID. Use the connected AiMem MCP tools; do not edit the database directly.
 
+## Install
+
+Version 0.6.5 is being prepared and is not published yet. The default Plain build needs no model dependencies. From an AiMem source checkout, install the CLI and MCP server with:
+
+```bash
+cargo install --locked --path crates/aimem-cli
+```
+
+To enable local ONNX and Gemini RAG dependencies, run `cargo build --release --features rag` from `crates/aimem-cli`. After 0.6.5 is published, the equivalent crates.io install is `cargo install aimem-cli --version 0.6.5 --locked --features rag`. Even with that feature, MCP starts in Plain mode; pass `--mcp --rag` to enable RAG.
+
 ## Connect and check
 
 AiMem 0.5.5 and later provide the server in the `aimem` binary. For clients that accept `mcpServers`:

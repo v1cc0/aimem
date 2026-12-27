@@ -23,10 +23,14 @@ EmbeddingGemma 2 ONNX Q8 は 768 次元のベクトルを使用します。MiniL
 
 Rust 1.95 以降が必要です。サンプルでは Tokio と Anyhow も使用します。
 
+0.6.5 公開後、以下の手順で Plain 版を追加できます。埋め込みの例を実行するには `cargo add aimem-core@0.6.5 --features rag` も実行してください。
+
 ```bash
-cargo add aimem-core@0.6.0 anyhow
+cargo add aimem-core@0.6.5 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
+
+既定の crate ビルドは Plain で、ONNX と Gemini のモデル依存関係を含みません。`LocalEmbedder` または `Gemini2Embedder` を使うには `aimem-core` の `rag` feature を有効にしてください。
 
 ## API のインポート
 

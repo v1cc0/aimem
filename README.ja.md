@@ -9,31 +9,25 @@ AiMem は、AI エージェント向けの検索可能なローカルメモリ�
 
 ## インストール
 
-### CLI と MCP サーバー
-
-Cargo でのビルドには Rust 1.95 以降が必要です。CLI と MCP サーバーを crates.io からまとめてインストールできます。
+リポジトリのルートで、モデル依存関係のない既定の Plain 版 CLI をインストールします（Rust 1.95 以降）。
 
 ```bash
-cargo install aimem-cli --version 0.6.0 --locked
+cargo install --locked --path crates/aimem-cli
+```
+
+ローカル ONNX と Gemini を使うには、リポジトリのルートで `rag` を有効にしてビルドします。インストール済みの `aimem` は置き換わりません。
+
+```bash
+cargo build --release --features rag
+# 0.6.5 公開後は、crates.io から RAG ビルドをインストールできます:
+cargo install aimem-cli --version 0.6.5 --locked --features rag
 ```
 
 ### Pi 拡張機能（`pi-aimem`）
 
 npm パッケージに含まれるのは Pi 拡張機能だけです。`aimem` CLI は別途インストールしてください。Git と Pi が必要です（Pi 1.12.0 で動作確認済み。このバージョンには Node.js 22.19.0 以降が必要です）。
 
-1. **対応する CLI をインストールします。** Pi の既定の設定には `--codes` が必要ですが、crates.io の 0.6.0 は対応していません。このチェックアウトのルートで、Rust 1.95 以降を使ってビルドします。
-
-   ```bash
-   cargo install --locked --path crates/aimem-cli
-   aimem --help
-   ```
-
-   ヘルプに `--codes` があることを確認します。なければ、インストールコマンドに `--force` を付けて古いバイナリを置き換え、もう一度確認してください。次のコミットが GitHub にプッシュされた後は、そのリビジョンを指定して CLI をインストールすることもできます。
-
-   ```bash
-   cargo install --locked --git https://github.com/v1cc0/aimem.git --rev f42f29bd7de84e1eafcc5cec02e81629c155834c aimem-cli
-   ```
-
+1. 先に上記の Plain 版 CLI をインストールし、`aimem --help` に `--codes` があることを確認してください（crates.io の 0.6.0 は非対応）。
 2. **Pi 拡張機能をインストールします。** 次のどちらか一方だけを使ってください。以前に `~/.pi/agent/extensions/aimem-memory.ts` にシンボリックリンクを作成していた場合は、先に削除してください。
    - **今すぐ、このチェックアウトのルートで：** `pi install .`
    - **npm での公開後：** `pi install npm:pi-aimem`
@@ -82,7 +76,7 @@ plain モードを明示するには、`aimem --mcp --plain` を実行します�
 
 plain モードを明示するには `"args"` を `["--mcp", "--plain"]` に、RAG モードに切り替えるには `["--mcp", "--rag"]` に設定します。
 
-plain モードではキーワード検索を行い、重複の判定にはテキストの完全一致だけを使います。埋め込みモデルのダウンロードや読み込み、推論は行わず、新しいベクトルも生成しません。どちらのモードもメモリパレスに同じローカルデータベースを使い、既存のベクトルはそのまま残ります。RAG モードの初回利用時には、ローカルモデルがダウンロードされることがあります。plain モードで追加した記録も RAG モードでキーワード検索できますが、切り替えてもそれらのベクトルは自動生成されません。`aimem mine` と `aimem search` を直接実行したときの動作は変わりません。
+plain モードではキーワード検索を行い、重複の判定にはテキストの完全一致だけを使います。埋め込みモデルのダウンロードや読み込み、推論は行わず、新しいベクトルも生成しません。どちらのモードもメモリパレスに同じローカルデータベースを使い、既存のベクトルはそのまま残ります。RAG モードの初回利用時には、ローカルモデルがダウンロードされることがあります。plain モードで追加した記録も RAG モードでキーワード検索できますが、切り替えてもそれらのベクトルは自動生成されません。既定のビルドでは、単独で実行する `aimem mine` と `aimem search` は Plain モードです。Cargo の `rag` feature でローカル ONNX と Gemini の依存関係が有効になります。MCP バイナリも既定は Plain で、RAG には `--mcp --rag` が必要です。
 
 従来の `aimem-mcp` を起動しているクライアントでは、コマンドを `aimem` に変更し、引数は上記のいずれかを使ってください。これまでのデータベースのパスをそのまま使えます。パスを明示する場合は、引数配列に `"--db-path", "/path/to/aimem.db"` を追加するか、`AIMEM_DB_PATH` を設定します。
 

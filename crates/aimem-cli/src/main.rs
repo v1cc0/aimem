@@ -1,13 +1,16 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "rag")]
 use std::sync::Arc;
 
 use aimem_core::{
-    AimemDb, Drawer, Embedder, Gemini2Embedder, HybridSearchResult, LocalEmbedder, Miner, Searcher,
+    AimemDb, Drawer, Miner, Searcher,
     config::Config,
     convo::ConvoMiner,
     layers::{l0_render, l1_generate},
 };
+#[cfg(feature = "rag")]
+use aimem_core::{Embedder, Gemini2Embedder, HybridSearchResult, LocalEmbedder};
 use anyhow::{Context, Result, bail};
 use clap::{ArgAction, Args, CommandFactory, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use tracing_subscriber::EnvFilter;
@@ -56,7 +59,7 @@ struct Cli {
     #[arg(long, requires = "mcp", conflicts_with = "rag")]
     plain: bool,
 
-    /// Enable model-backed hybrid search and embeddings in MCP.
+    /// Enable model-backed hybrid search and embeddings in MCP (requires `--features rag`).
     #[arg(long, requires = "mcp")]
     rag: bool,
 
@@ -68,7 +71,7 @@ struct Cli {
 enum Command {
     /// Mine project files or conversation exports into AiMem.
     Mine(MineArgs),
-    /// Semantic search over AiMem.
+    /// Search by keyword, with hybrid search in RAG builds.
     Search(SearchArgs),
     /// Render L0 + L1 wake-up context.
     #[command(name = "wake-up", alias = "wakeup")]
@@ -142,11 +145,9 @@ struct MineArgs {
     #[arg(long, help = "Store text only without generating embeddings.")]
     no_embed: bool,
 
-    #[arg(
-        long,
-        env = "GEMINI_API_KEY",
-        help = "Use Gemini 2.0 remote embedding."
-    )]
+    /// Use Gemini remote embedding (requires --features rag).
+    #[arg(long)]
+    #[cfg_attr(feature = "rag", arg(env = "GEMINI_API_KEY", hide_env_values = true))]
     gemini_key: Option<String>,
 }
 
@@ -164,11 +165,9 @@ struct SearchArgs {
     #[arg(long, default_value_t = 5)]
     results: usize,
 
-    #[arg(
-        long,
-        env = "GEMINI_API_KEY",
-        help = "Use Gemini 2.0 remote embedding."
-    )]
+    /// Use Gemini remote embedding (requires --features rag).
+    #[arg(long)]
+    #[cfg_attr(feature = "rag", arg(env = "GEMINI_API_KEY", hide_env_values = true))]
     gemini_key: Option<String>,
 }
 
@@ -219,6 +218,21 @@ async fn run() -> Result<()> {
                 format!("{flag} requires --mcp"),
             )
             .exit();
+    }
+
+    #[cfg(not(feature = "rag"))]
+    {
+        if rag {
+            bail!("--rag requires rebuilding aimem with --features rag");
+        }
+        let needs_gemini = match &command {
+            Some(Command::Mine(args)) => !args.no_embed && args.gemini_key.is_some(),
+            Some(Command::Search(args)) => args.gemini_key.is_some(),
+            _ => false,
+        };
+        if needs_gemini {
+            bail!("--gemini-key requires rebuilding aimem with --features rag");
+        }
     }
 
     if codes_mode && rag {
@@ -287,6 +301,7 @@ fn init_tracing(verbose: u8) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "rag")]
 fn load_embedder(gemini_key: Option<&str>) -> Result<Arc<dyn Embedder>> {
     if let Some(key) = gemini_key {
         tracing::info!("using Gemini 2.0 remote embedding");
@@ -300,11 +315,14 @@ fn load_embedder(gemini_key: Option<&str>) -> Result<Arc<dyn Embedder>> {
 }
 
 async fn cmd_mine(runtime: RuntimeContext, args: MineArgs) -> Result<()> {
+    #[cfg(feature = "rag")]
     let embedder = if args.no_embed {
         None
     } else {
         Some(load_embedder(args.gemini_key.as_deref())?)
     };
+    #[cfg(not(feature = "rag"))]
+    let embedder = None;
 
     match args.mode {
         MineMode::Projects => {
@@ -366,10 +384,10 @@ async fn cmd_search(runtime: RuntimeContext, args: SearchArgs) -> Result<()> {
         .await
         .with_context(|| format!("keyword search failed for query {:?}", args.query))?;
 
+    #[cfg(feature = "rag")]
     match load_embedder(args.gemini_key.as_deref()) {
         Ok(embedder) => {
-            let searcher = Searcher::new(runtime.db, embedder);
-            let hybrid_results = searcher
+            let results = Searcher::new(runtime.db, embedder)
                 .hybrid_search(
                     &args.query,
                     args.wing.as_deref(),
@@ -378,24 +396,25 @@ async fn cmd_search(runtime: RuntimeContext, args: SearchArgs) -> Result<()> {
                 )
                 .await
                 .with_context(|| format!("search failed for query {:?}", args.query))?;
-
-            if !hybrid_results.is_empty() {
-                println!("{}", render_hybrid_results(&args.query, &hybrid_results));
-            } else if !keyword_results.is_empty() {
-                println!("{}", render_keyword_results(&args.query, &keyword_results));
-            } else {
-                println!("No results found.");
+            if !results.is_empty() {
+                println!("{}", render_hybrid_results(&args.query, &results));
+                return Ok(());
             }
         }
         Err(err) if !keyword_results.is_empty() => {
             tracing::warn!("semantic search unavailable, falling back to keyword search: {err}");
-            println!("{}", render_keyword_results(&args.query, &keyword_results));
         }
         Err(err) => {
             return Err(err).context(
                 "failed to load embedding model; no keyword fallback results were found for this query",
             );
         }
+    }
+
+    if keyword_results.is_empty() {
+        println!("No results found.");
+    } else {
+        println!("{}", render_keyword_results(&args.query, &keyword_results));
     }
 
     Ok(())
@@ -579,6 +598,7 @@ fn append_counts(out: &mut String, label: &str, counts: &[(String, i64)]) -> Res
     Ok(())
 }
 
+#[cfg(feature = "rag")]
 fn render_hybrid_results(query: &str, results: &[HybridSearchResult]) -> String {
     let mut lines = vec![format!("## L3 — HYBRID SEARCH RESULTS for \"{}\"", query)];
 

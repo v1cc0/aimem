@@ -6,10 +6,18 @@
 
 ## 安装
 
-构建需要 Rust 1.95 或更新版本。
+构建需要 Rust 1.95 或更新版本。0.6.5 仍在准备中，尚未发布。默认 Plain 版本请从当前源码检出副本安装：
 
 ```bash
-cargo install aimem-cli --version 0.6.0 --locked
+cargo install --locked --path crates/aimem-cli
+```
+
+如需启用本地 ONNX 和 Gemini RAG 依赖，请在 `crates/aimem-cli` 目录运行：
+
+```bash
+cargo build --release --features rag
+# 0.6.5 发布后：
+cargo install aimem-cli --version 0.6.5 --locked --features rag
 ```
 
 ## 使用命令行工具
@@ -24,7 +32,7 @@ aimem search "Turso"
 aimem wake-up
 ```
 
-向量模型可用时，搜索会合并关键词和向量匹配结果。首次加载本地模型会下载约 314 MB 权重及分词器。用命令行导入或搜索时，可设置 `GEMINI_API_KEY` 或传入 `--gemini-key` 来使用 Gemini。
+默认构建中，单独运行 `aimem mine` 和 `aimem search` 使用 Plain 模式。启用 `rag` feature 可加入本地 ONNX 和 Gemini 向量依赖；MCP 服务仍默认使用 Plain，需传入 `--mcp --rag` 才会启用 RAG。
 
 ## 连接 MCP 客户端
 
@@ -41,7 +49,7 @@ aimem wake-up
 
 要显式指定 plain 模式，将 `"args"` 设为 `["--mcp", "--plain"]`；要切换到 RAG 模式，则设为 `["--mcp", "--rag"]`。
 
-plain 模式使用关键词搜索，只检查文本完全相同的重复项。它不会下载或加载向量模型，也不会运行推理或生成新向量。两种模式共用同一个本地记忆宫殿数据库，已有向量会保留。首次使用 RAG 模式时，可能需要下载本地模型。在 plain 模式下新增的记录仍可在 RAG 模式下通过关键词找到，切换模式不会自动为这些记录生成向量。单独运行 `aimem mine` 或 `aimem search` 的行为不变。
+plain 模式使用关键词搜索，只检查文本完全相同的重复项。它不会下载或加载向量模型，也不会运行推理或生成新向量。两种模式共用同一个本地记忆宫殿数据库，已有向量会保留。首次使用 RAG 模式时，可能需要下载本地模型。在 plain 模式下新增的记录仍可在 RAG 模式下通过关键词找到，切换模式不会自动为这些记录生成向量。默认构建中，单独运行 `aimem mine` 和 `aimem search` 使用 Plain 模式。`rag` feature 会启用本地 ONNX 和 Gemini 依赖；MCP 服务仍默认使用 Plain，需传入 `--mcp --rag` 才会启用 RAG。
 
 命令行和 MCP 服务共用数据库，默认路径是 `~/.aimem/aimem.db`。可通过 `AIMEM_DB_PATH` 或 `--db-path /path/to/aimem.db` 指定其他文件。[MCP 工具列表（0.6.0）](https://github.com/v1cc0/aimem/blob/v0.6.0/README.zh-CN.md#mcp)
 

@@ -2,7 +2,9 @@ use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use aimem_core::{AimemDb, Embedder, LocalEmbedder};
+#[cfg(feature = "rag")]
+use aimem_core::LocalEmbedder;
+use aimem_core::{AimemDb, Embedder};
 use anyhow::{Context, Result};
 use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
@@ -38,9 +40,16 @@ impl ServerState {
             codes,
             embedder: Mutex::new(None),
             load_embedder: || {
-                Ok(Arc::new(
-                    LocalEmbedder::new().context("failed to load local embedding model")?,
-                ))
+                #[cfg(feature = "rag")]
+                {
+                    Ok(Arc::new(
+                        LocalEmbedder::new().context("failed to load local embedding model")?,
+                    ))
+                }
+                #[cfg(not(feature = "rag"))]
+                {
+                    anyhow::bail!("RAG requires rebuilding aimem with --features rag")
+                }
             },
         }
     }

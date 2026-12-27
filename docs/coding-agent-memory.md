@@ -47,10 +47,10 @@ In Codes mode, the project scope is a stored UUID, independent of the checkout p
 
 Pi's default Codes mode needs an AiMem executable with `--codes` support. Set `AIMEM_BIN` if the executable is elsewhere. Pi uses the marked `~/.aimem/aimem-codes.db` by default; set `AIMEM_CODES_DB_PATH` to select a different Codes file. An explicit `AIMEM_DB_PATH` without `AIMEM_CODES_DB_PATH` keeps the previous, unmarked database workflow. The generic CLI still defaults to `~/.aimem/aimem.db`. Pi can create an empty Codes database on startup; it does not move or relabel old data. The extension's Pi MCP server is `aimem_local_coding_memory`; if your Pi settings override that server, use the same database as the slash commands.
 
-If the extension is not already installed, you can try it for one session:
+If the extension is not already installed, run this from the AiMem source checkout root to install the default Plain CLI with `--codes` support, then try the extension for one session:
 
 ```bash
-cargo install --locked --path /absolute/path/to/aimem/crates/aimem-cli
+cargo install --locked --path crates/aimem-cli
 AIMEM_CODES_DB_PATH=/absolute/path/to/aimem-pi-trial.db \
   pi -e /absolute/path/to/aimem/pi/aimem-memory.ts
 ```

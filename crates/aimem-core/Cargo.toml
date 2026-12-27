@@ -11,6 +11,10 @@ keywords = ["ai", "memory", "vector-search", "knowledge-graph", "mcp"]
 categories = ["database", "text-processing"]
 readme = "README.md"
 
+[features]
+default = []
+rag = ["dep:ort", "dep:hf-hub", "dep:tokenizers", "dep:reqwest", "dep:base64"]
+
 [dependencies]
 turso.workspace = true
 tokio = { version = "1", features = ["fs", "macros", "rt"] }
@@ -19,17 +23,21 @@ serde_json.workspace = true
 serde_yaml.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
-ort.workspace = true
-hf-hub.workspace = true
-tokenizers.workspace = true
+ort = { workspace = true, optional = true }
+hf-hub = { workspace = true, optional = true }
+tokenizers = { workspace = true, optional = true }
 md5.workspace = true
 walkdir.workspace = true
 regex.workspace = true
 tracing.workspace = true
 chrono.workspace = true
 async-trait = "0.1.92"
-reqwest = { version = "0.13.5", features = ["json"] }
-base64 = "0.23.1"
+reqwest = { version = "0.13.5", features = ["json"], optional = true }
+base64 = { version = "0.23.1", optional = true }
+
+[[example]]
+name = "semantic_search"
+required-features = ["rag"]
 
 [dev-dependencies]
 futures-executor = "0.3"

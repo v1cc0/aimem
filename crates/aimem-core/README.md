@@ -31,10 +31,14 @@ If your code matches `EmbedError::Fastembed`, switch to `EmbedError::Local`. Use
 
 Use Rust 1.95 or newer. The examples also use Tokio and Anyhow.
 
+After 0.6.5 is published, add the Plain library as follows. For the embedding examples below, also run `cargo add aimem-core@0.6.5 --features rag`.
+
 ```bash
-cargo add aimem-core@0.6.0 anyhow
+cargo add aimem-core@0.6.5 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
+
+The default crate build is Plain and does not include ONNX or Gemini model dependencies. Enable `aimem-core`'s `rag` feature to use `LocalEmbedder` or `Gemini2Embedder`.
 
 ## API imports
 

@@ -9,31 +9,25 @@ AiMem gives AI agents local, searchable memory. It stores project notes, convers
 
 ## Install
 
-### CLI and MCP server
-
-Building with Cargo requires Rust 1.95 or newer. Install the CLI and MCP server together from crates.io.
+From the repository root (Rust 1.95+), install the default Plain CLI without model dependencies:
 
 ```bash
-cargo install aimem-cli --version 0.6.0 --locked
+cargo install --locked --path crates/aimem-cli
+```
+
+To build with local ONNX and Gemini support, use the `rag` feature. Building does not replace an installed `aimem`.
+
+```bash
+cargo build --release --features rag
+# After 0.6.5 is published:
+cargo install aimem-cli --version 0.6.5 --locked --features rag
 ```
 
 ### Pi extension (`pi-aimem`)
 
 The npm package installs only the Pi extension, not the `aimem` CLI. You need Git and Pi (tested with Pi 1.12.0, which requires Node.js 22.19.0 or newer).
 
-1. **Install a compatible CLI.** Pi's default setup needs `--codes`, which crates.io version 0.6.0 does not support. From the root of this checkout, build with Rust 1.95 or newer:
-
-   ```bash
-   cargo install --locked --path crates/aimem-cli
-   aimem --help
-   ```
-
-   Check that the help lists `--codes`. If it does not, rerun the install with `--force` to replace the older binary, then check again. Once the following commit has been pushed to GitHub, you can also install the CLI from that pinned revision:
-
-   ```bash
-   cargo install --locked --git https://github.com/v1cc0/aimem.git --rev f42f29bd7de84e1eafcc5cec02e81629c155834c aimem-cli
-   ```
-
+1. Install the Plain CLI above first. Confirm `aimem --help` lists `--codes` (missing from crates.io version 0.6.0).
 2. **Install the Pi extension.** Use one method only; if you previously installed via a symlink at `~/.pi/agent/extensions/aimem-memory.ts`, remove it first.
    - **Now, from the root of this checkout:** `pi install .`
    - **After the npm release:** `pi install npm:pi-aimem`
@@ -82,7 +76,7 @@ To select plain mode explicitly, run `aimem --mcp --plain`. For clients that use
 
 To select plain mode explicitly, set `"args": ["--mcp", "--plain"]`. To switch to RAG, set `"args": ["--mcp", "--rag"]`.
 
-Plain mode uses keyword search and checks for exact text duplicates. It does not download or load an embedding model, run inference, or create new vectors. Both modes use the same local palace database and keep existing vectors. RAG mode may download the local model on first use. Records added in plain mode remain keyword-searchable in RAG mode, but switching modes does not generate vectors for them. Standalone `aimem mine` and `aimem search` are unchanged.
+Plain mode uses keyword search and checks for exact text duplicates. It does not download or load an embedding model, run inference, or create new vectors. Both modes use the same local palace database and keep existing vectors. RAG mode may download the local model on first use. Records added in plain mode remain keyword-searchable in RAG mode, but switching modes does not generate vectors for them. Standalone `aimem mine` and `aimem search` use Plain mode in the default build. The `rag` Cargo feature enables local ONNX and Gemini dependencies; the MCP binary still starts in Plain mode and needs `--mcp --rag` to use RAG.
 
 If your client still launches `aimem-mcp`, change the command to `aimem` and use one of the argument arrays above. Keep your existing database path. To choose a database explicitly, add `"--db-path", "/path/to/aimem.db"` to the argument array or set `AIMEM_DB_PATH`.
 

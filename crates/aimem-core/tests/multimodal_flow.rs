@@ -1,13 +1,20 @@
+#[cfg(feature = "rag")]
+use aimem_core::Searcher;
 use aimem_core::db::DbError;
 use aimem_core::embedder::{
     GEMINI_EMBED_MODEL, GEMINI_EMBED_PROVIDER, LOCAL_EMBED_DIMENSION, LOCAL_EMBED_MODEL,
     LOCAL_EMBED_PROVIDER,
 };
-use aimem_core::{AimemDb, ContentPart, Drawer, Embedder, LocalEmbedder, Searcher};
+use aimem_core::{AimemDb, ContentPart, Drawer};
+#[cfg(feature = "rag")]
+use aimem_core::{Embedder, LocalEmbedder};
 use anyhow::Result;
+#[cfg(feature = "rag")]
 use std::sync::Arc;
+#[cfg(feature = "rag")]
 use std::sync::OnceLock;
 
+#[cfg(feature = "rag")]
 fn shared_local_embedder() -> Arc<LocalEmbedder> {
     static EMBEDDER: OnceLock<Arc<LocalEmbedder>> = OnceLock::new();
     EMBEDDER
@@ -79,6 +86,7 @@ async fn multimodal_drawer_persistence_works() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "rag")]
 #[tokio::test]
 async fn local_embedder_trait_works_with_new_async_api() -> Result<()> {
     let embedder = shared_local_embedder();
@@ -101,6 +109,7 @@ async fn local_embedder_trait_works_with_new_async_api() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "rag")]
 #[tokio::test]
 async fn searcher_works_with_multimodal_drawers() -> Result<()> {
     let db = AimemDb::memory().await?;
@@ -133,6 +142,7 @@ async fn searcher_works_with_multimodal_drawers() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "rag")]
 #[tokio::test]
 async fn local_embedder_handles_multimodal_by_extracting_text() -> Result<()> {
     let embedder = shared_local_embedder();
@@ -239,6 +249,7 @@ async fn legacy_minilm_vectors_keep_their_original_model_profile() -> Result<()>
     Ok(())
 }
 
+#[cfg(feature = "rag")]
 #[tokio::test]
 async fn local_embeddings_are_normalized_multilingual_and_rank_relevant_text() -> Result<()> {
     let embedder = shared_local_embedder();

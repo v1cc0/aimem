@@ -2,14 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.6.5] - Unreleased
+
+This is the final SemVer release. Subsequent releases use calendar versioning.
 
 ### Breaking changes
 
+- **Plain is now the default build.** The CLI mines text and searches by keyword without a model. To keep ONNX or Gemini embeddings, build with `cargo build --release --features rag` or enable the `rag` feature on `aimem-core`. Even with this feature, MCP starts in Plain mode unless you pass `--mcp --rag`. Existing database files and vectors need no migration.
 - Renamed the seven coding-experience MCP tools from `codex_*` to `code_*`, keeping the suffixes unchanged. Update direct tool calls and client allowlists; the old names are not aliases. Arguments, results, and stored records are unchanged, so no database migration is needed.
 
 ### Added
 
+- Added `--codes` for portable Pi project memory and `aimem codes` commands to list projects, merge databases and split out a project.
 - Added the `pi-aimem` package manifest for Pi project memory and compacted session recall. The extension uses a separate `aimem` executable; the default database requires `--codes` support.
 
 ## [0.6.0] - 2026-12-23

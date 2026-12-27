@@ -62,8 +62,9 @@ FTS or vector performance. Do not generalize them to large databases.
 
 ### Reproduce
 
-From the repository root, with the 0.6.0 binary and its local model already in
-the Hugging Face cache:
+Run from the repository root with the 0.6.0 binary and the model already in
+the Hugging Face cache. For a current checkout, build the CLI with
+`cargo build --release -p aimem-cli --features rag` before running this comparison:
 
 ```bash
 RUST_LOG=error python3 benchmarks/mcp_modes.py /path/to/aimem
@@ -92,7 +93,7 @@ Hybrid search, current local AiMem embedder (`onnx-community/embeddinggemma-2-ON
 Q8 text weights, 768 dimensions) plus keyword fusion:
 
 ```bash
-cargo run -p aimem-bench -- tri-memory \
+cargo run -p aimem-bench --features rag -- tri-memory \
   --dataset benchmarks/fixtures/tri_memory_micro.jsonl \
   --mode hybrid \
   --top-k 10 \
@@ -122,7 +123,7 @@ cargo run -p aimem-bench -- tri-memory \
   --top-k 10 \
   --out benchmarks/results_mm_truth_keyword_only.jsonl
 
-cargo run -p aimem-bench -- tri-memory \
+cargo run -p aimem-bench --features rag -- tri-memory \
   --dataset benchmarks/fixtures/multimodal_truth_micro.jsonl \
   --mode hybrid \
   --top-k 10 \

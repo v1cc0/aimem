@@ -6,10 +6,18 @@ The `aimem` binary provides command-line tools and a stdio MCP server for AiMem'
 
 ## Install
 
-Build with Rust 1.95 or newer.
+Build with Rust 1.95 or newer. Version 0.6.5 is being prepared and is not published yet. Install the default Plain build from the current source checkout:
 
 ```bash
-cargo install aimem-cli --version 0.6.0 --locked
+cargo install --locked --path crates/aimem-cli
+```
+
+For local ONNX and Gemini RAG dependencies, run inside `crates/aimem-cli`:
+
+```bash
+cargo build --release --features rag
+# After 0.6.5 is published:
+cargo install aimem-cli --version 0.6.5 --locked --features rag
 ```
 
 ## Use the CLI
@@ -24,7 +32,7 @@ aimem search "Turso"
 aimem wake-up
 ```
 
-Search combines keyword and vector matches when the embedding model is available. The first local model load downloads about 314 MB of weights plus a tokenizer. To opt in to Gemini for CLI import or search, set `GEMINI_API_KEY` or pass `--gemini-key`.
+The default build keeps standalone `aimem mine` and `aimem search` in Plain mode. Build with the `rag` feature to enable local ONNX and Gemini embedding dependencies; the MCP server still starts in Plain mode unless you pass `--mcp --rag`.
 
 ## Connect an MCP client
 
@@ -41,7 +49,7 @@ Run `aimem --mcp --plain` to select plain mode explicitly. For an MCP client, us
 
 To select plain mode explicitly, set `"args": ["--mcp", "--plain"]`. To switch to RAG, set `"args": ["--mcp", "--rag"]`.
 
-Plain mode uses keyword search and checks for exact text duplicates. It does not download or load an embedding model, run inference, or create new vectors. Both modes use the same local palace database and keep existing vectors. RAG mode may download the local model on first use. Records added in plain mode remain keyword-searchable in RAG mode, but switching modes does not generate vectors for them. Standalone `aimem mine` and `aimem search` are unchanged.
+Plain mode uses keyword search and checks for exact text duplicates. It does not download or load an embedding model, run inference, or create new vectors. Both modes use the same local palace database and keep existing vectors. RAG mode may download the local model on first use. Records added in plain mode remain keyword-searchable in RAG mode, but switching modes does not generate vectors for them. Standalone `aimem mine` and `aimem search` use Plain mode in the default build. The `rag` feature enables local ONNX and Gemini dependencies; the MCP server still starts in Plain mode and needs `--mcp --rag` to use RAG.
 
 CLI and MCP use the same database, `~/.aimem/aimem.db` by default. Set `AIMEM_DB_PATH` or pass `--db-path /path/to/aimem.db` to use a different file. [MCP tool list (0.6.0)](https://github.com/v1cc0/aimem/blob/v0.6.0/README.md#mcp)
 

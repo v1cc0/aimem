@@ -6,10 +6,18 @@
 
 ## インストール
 
-ビルドには Rust 1.95 以降が必要です。
+ビルドには Rust 1.95 以降が必要です。0.6.5 は準備中で、まだ公開されていません。既定の Plain ビルドは現在のソースチェックアウトからインストールします。
 
 ```bash
-cargo install aimem-cli --version 0.6.0 --locked
+cargo install --locked --path crates/aimem-cli
+```
+
+ローカル ONNX と Gemini の RAG 依存関係を有効にするには、`crates/aimem-cli` ディレクトリで実行します。
+
+```bash
+cargo build --release --features rag
+# 0.6.5 公開後:
+cargo install aimem-cli --version 0.6.5 --locked --features rag
 ```
 
 ## コマンドラインで使う
@@ -24,7 +32,7 @@ aimem search "Turso"
 aimem wake-up
 ```
 
-埋め込みモデルが使える場合は、キーワード検索とベクトル検索の結果を組み合わせます。ローカルモデルの初回読み込み時に、約 314 MB の重みとトークナイザーを取得します。CLI の取り込みや検索で Gemini を使う場合は、`GEMINI_API_KEY` を設定するか、`--gemini-key` を指定してください。
+既定のビルドでは、単独で実行する `aimem mine` と `aimem search` は Plain モードです。`rag` feature を有効にするとローカル ONNX と Gemini の埋め込み依存関係が加わります。MCP サーバーも既定は Plain で、RAG を使うには `--mcp --rag` を指定します。
 
 ## MCP クライアントを接続する
 

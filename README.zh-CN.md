@@ -9,31 +9,25 @@ AiMem 为 AI 助手提供可搜索的本地记忆。它用 Turso 数据库存储
 
 ## 安装
 
-### 命令行工具和 MCP 服务
-
-通过 Cargo 构建需要 Rust 1.95 或更新版本。一条命令即可从 crates.io 安装命令行工具和 MCP 服务。
+在仓库根目录安装默认的 Plain 版 CLI（需要 Rust 1.95 或更新版本），无需模型依赖：
 
 ```bash
-cargo install aimem-cli --version 0.6.0 --locked
+cargo install --locked --path crates/aimem-cli
+```
+
+如需本地 ONNX 和 Gemini 支持，在仓库根目录启用 `rag` 构建。构建不会替换已安装的 `aimem`。
+
+```bash
+cargo build --release --features rag
+# 0.6.5 发布后，也可安装 crates.io 上启用 RAG 的版本：
+cargo install aimem-cli --version 0.6.5 --locked --features rag
 ```
 
 ### Pi 扩展（`pi-aimem`）
 
 npm 包只安装 Pi 扩展，不包含 `aimem` 命令行工具。需要 Git 和 Pi（已用 Pi 1.12.0 测试，该版本需要 Node.js 22.19.0 或更新版本）。
 
-1. **安装兼容的命令行工具。** Pi 默认需要 `--codes`，而 crates.io 上的 0.6.0 版本不支持此选项。请在当前检出副本的根目录用 Rust 1.95 或更新版本构建：
-
-   ```bash
-   cargo install --locked --path crates/aimem-cli
-   aimem --help
-   ```
-
-   确认帮助中列出了 `--codes`。如果没有，在安装命令中加上 `--force` 替换旧程序，再检查一次。以下提交推送到 GitHub 后，也可以从该固定版本安装命令行工具：
-
-   ```bash
-   cargo install --locked --git https://github.com/v1cc0/aimem.git --rev f42f29bd7de84e1eafcc5cec02e81629c155834c aimem-cli
-   ```
-
+1. 先安装上面的 Plain 版 CLI，确认 `aimem --help` 列出了 `--codes`（crates.io 上的 0.6.0 不支持）。
 2. **安装 Pi 扩展。** 只选一种方式。如果之前通过 `~/.pi/agent/extensions/aimem-memory.ts` 符号链接安装过，请先移除该链接。
    - **现在，在当前检出副本的根目录运行：** `pi install .`
    - **npm 发布后：** `pi install npm:pi-aimem`
@@ -82,7 +76,7 @@ aimem wake-up
 
 要显式指定 plain 模式，将 `"args"` 设为 `["--mcp", "--plain"]`；要切换到 RAG 模式，则设为 `["--mcp", "--rag"]`。
 
-plain 模式使用关键词搜索，只检查文本完全相同的重复项。它不会下载或加载向量模型，也不会运行推理或生成新向量。两种模式共用同一个本地记忆宫殿数据库，已有向量会保留。首次使用 RAG 模式时，可能需要下载本地模型。在 plain 模式下新增的记录仍可在 RAG 模式下通过关键词找到，切换模式不会自动为这些记录生成向量。单独运行 `aimem mine` 或 `aimem search` 的行为不变。
+plain 模式使用关键词搜索，只检查文本完全相同的重复项。它不会下载或加载向量模型，也不会运行推理或生成新向量。两种模式共用同一个本地记忆宫殿数据库，已有向量会保留。首次使用 RAG 模式时，可能需要下载本地模型。在 plain 模式下新增的记录仍可在 RAG 模式下通过关键词找到，切换模式不会自动为这些记录生成向量。默认构建中，单独运行 `aimem mine` 和 `aimem search` 使用 Plain 模式。Cargo 的 `rag` feature 会启用本地 ONNX 和 Gemini 依赖；MCP 二进制仍默认使用 Plain，需传入 `--mcp --rag` 才会启用 RAG。
 
 如果客户端仍在启动 `aimem-mcp`，请把命令改为 `aimem`，并使用上面的参数数组之一。可以继续使用原来的数据库路径。要显式指定数据库，可在参数数组中加入 `"--db-path", "/path/to/aimem.db"`，也可以设置 `AIMEM_DB_PATH`。
 

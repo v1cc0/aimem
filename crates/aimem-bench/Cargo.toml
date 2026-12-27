@@ -7,6 +7,9 @@ license.workspace = true
 authors.workspace = true
 publish = false
 
+[features]
+rag = ["aimem-core/rag"]
+
 [dependencies]
 aimem-core.workspace = true
 anyhow.workspace = true

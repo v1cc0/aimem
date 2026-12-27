@@ -15,6 +15,10 @@ readme = "README.md"
 name = "aimem"
 path = "src/main.rs"
 
+[features]
+default = []
+rag = ["aimem-core/rag"]
+
 [dependencies]
 aimem-core.workspace = true
 tokio.workspace = true

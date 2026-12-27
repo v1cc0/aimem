@@ -1,14 +1,20 @@
 //! Embedder — text-to-vector abstraction and implementations.
 //!
-//! Supports local EmbeddingGemma 2 (ONNX) and remote Gemini embedding generation.
+//! Supports local EmbeddingGemma 2 (ONNX) and remote Gemini embedding generation
+//! when the `rag` feature is enabled.
 
+#[cfg(feature = "rag")]
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
+#[cfg(feature = "rag")]
 use ort::{session::Session, value::Tensor};
+#[cfg(feature = "rag")]
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+#[cfg(feature = "rag")]
 use tokenizers::{Tokenizer, TruncationParams};
+#[cfg(feature = "rag")]
 use tracing::warn;
 
 use crate::types::ContentPart;
@@ -16,7 +22,9 @@ use crate::types::ContentPart;
 pub const LOCAL_EMBED_PROVIDER: &str = "onnx";
 pub const LOCAL_EMBED_MODEL: &str = "onnx-community/embeddinggemma-2-ONNX";
 pub const LOCAL_EMBED_DIMENSION: usize = 768;
+#[cfg(feature = "rag")]
 const LOCAL_MODEL_REVISION: &str = "daa72c51243991dfcaf9f9137d2c573d8f7790c0";
+#[cfg(feature = "rag")]
 const LOCAL_MAX_TOKENS: usize = 8192;
 pub const GEMINI_EMBED_PROVIDER: &str = "gemini";
 pub const GEMINI_EMBED_MODEL: &str = "gemini-embedding-2-preview";
@@ -62,6 +70,7 @@ pub trait Embedder: Send + Sync {
     fn model_name(&self) -> &str;
 }
 
+#[cfg(feature = "rag")]
 /// Local text embedder using EmbeddingGemma 2's quantized ONNX text model.
 /// Only text parts of multimodal inputs are embedded; media bytes stay untouched.
 #[derive(Clone)]
@@ -69,11 +78,13 @@ pub struct LocalEmbedder {
     inner: Arc<Mutex<LocalModel>>,
 }
 
+#[cfg(feature = "rag")]
 struct LocalModel {
     session: Session,
     tokenizer: Tokenizer,
 }
 
+#[cfg(feature = "rag")]
 impl std::fmt::Debug for LocalEmbedder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LocalEmbedder")
@@ -82,6 +93,7 @@ impl std::fmt::Debug for LocalEmbedder {
     }
 }
 
+#[cfg(feature = "rag")]
 impl LocalEmbedder {
     /// Load the 768-dimensional text model, downloading it to the HF cache once.
     pub fn new() -> Result<Self, EmbedError> {
@@ -134,6 +146,7 @@ impl LocalEmbedder {
     }
 }
 
+#[cfg(feature = "rag")]
 impl LocalModel {
     fn embed(&mut self, text: &str) -> Result<Vec<f32>, EmbedError> {
         let mut run = || -> anyhow::Result<Vec<f32>> {
@@ -180,6 +193,7 @@ impl LocalModel {
     }
 }
 
+#[cfg(feature = "rag")]
 #[async_trait]
 impl Embedder for LocalEmbedder {
     async fn embed(&self, inputs: &[Vec<ContentPart>]) -> Result<Vec<Vec<f32>>, EmbedError> {
@@ -217,6 +231,7 @@ impl Embedder for LocalEmbedder {
     }
 }
 
+#[cfg(feature = "rag")]
 /// Remote embedder using Google Gemini Embedding 2 API.
 pub struct Gemini2Embedder {
     api_key: String,
@@ -224,6 +239,7 @@ pub struct Gemini2Embedder {
     client: reqwest::Client,
 }
 
+#[cfg(feature = "rag")]
 impl Gemini2Embedder {
     pub fn new(api_key: String) -> Self {
         Self {
@@ -234,22 +250,26 @@ impl Gemini2Embedder {
     }
 }
 
+#[cfg(feature = "rag")]
 #[derive(Serialize)]
 struct GeminiEmbedRequest {
     requests: Vec<EmbedContentRequest>,
 }
 
+#[cfg(feature = "rag")]
 #[derive(Serialize)]
 struct EmbedContentRequest {
     model: String,
     content: GeminiContent,
 }
 
+#[cfg(feature = "rag")]
 #[derive(Serialize)]
 struct GeminiContent {
     parts: Vec<GeminiPart>,
 }
 
+#[cfg(feature = "rag")]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 enum GeminiPart {
@@ -257,16 +277,19 @@ enum GeminiPart {
     InlineData { mime_type: String, data: String },
 }
 
+#[cfg(feature = "rag")]
 #[derive(Deserialize)]
 struct GeminiBatchEmbedResponse {
     embeddings: Vec<GeminiEmbedding>,
 }
 
+#[cfg(feature = "rag")]
 #[derive(Deserialize)]
 struct GeminiEmbedding {
     values: Vec<f32>,
 }
 
+#[cfg(feature = "rag")]
 #[async_trait]
 impl Embedder for Gemini2Embedder {
     async fn embed(&self, inputs: &[Vec<ContentPart>]) -> Result<Vec<Vec<f32>>, EmbedError> {

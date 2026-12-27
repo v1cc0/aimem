@@ -44,7 +44,9 @@ pub mod types;
 pub use config::Config;
 pub use convo::{ConvoMineStats, ConvoMiner};
 pub use db::{AimemDb, EmbeddingStoreProfile};
-pub use embedder::{Embedder, Gemini2Embedder, LocalEmbedder};
+pub use embedder::Embedder;
+#[cfg(feature = "rag")]
+pub use embedder::{Gemini2Embedder, LocalEmbedder};
 pub use graph::{AimemGraph, TraversalNode};
 pub use knowledge::KnowledgeGraph;
 pub use layers::MemoryStack;
@@ -57,10 +59,12 @@ pub use types::{
 
 /// Curated high-level imports for typical AiMem integrations.
 pub mod prelude {
+    #[cfg(feature = "rag")]
+    pub use crate::embedder::{Gemini2Embedder, LocalEmbedder};
     pub use crate::{
         AimemDb, AimemGraph, Config, ContentPart, ConvoMineStats, ConvoMiner, Drawer,
-        DrawerFilingRequest, DrawerMeta, Embedder, EmbeddingStoreProfile, Entity, Gemini2Embedder,
-        HybridSearchResult, KeywordSearchResult, KnowledgeGraph, LocalEmbedder, MemoryStack, Miner,
-        RoomNode, SearchResult, Searcher, Triple, Tunnel,
+        DrawerFilingRequest, DrawerMeta, Embedder, EmbeddingStoreProfile, Entity,
+        HybridSearchResult, KeywordSearchResult, KnowledgeGraph, MemoryStack, Miner, RoomNode,
+        SearchResult, Searcher, Triple, Tunnel,
     };
 }

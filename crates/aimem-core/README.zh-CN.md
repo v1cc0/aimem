@@ -23,10 +23,14 @@ EmbeddingGemma 2 ONNX Q8 使用 768 维向量。迁移 MiniLM 数据库时，请
 
 需要 Rust 1.95 或更新版本。示例还会用到 Tokio 和 Anyhow。
 
+0.6.5 发布后，可按以下方式添加 Plain 版库。要运行后面的向量示例，还需执行 `cargo add aimem-core@0.6.5 --features rag`。
+
 ```bash
-cargo add aimem-core@0.6.0 anyhow
+cargo add aimem-core@0.6.5 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
+
+默认 crate 构建使用 Plain 模式，不包含 ONNX 或 Gemini 模型依赖。启用 `aimem-core` 的 `rag` feature 后，才能使用 `LocalEmbedder` 或 `Gemini2Embedder`。
 
 ## 导入 API
 

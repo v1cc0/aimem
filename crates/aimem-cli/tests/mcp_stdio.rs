@@ -107,7 +107,10 @@ fn mcp_defaults_to_plain_and_uses_the_cli_database_over_stdio() -> anyhow::Resul
     );
     assert!(std::str::from_utf8(&output.stdout)?.contains("drawers: 1"));
 
-    for (flag, mode) in [("--plain", "plain"), ("--rag", "rag")] {
+    for (flag, mode) in [("--plain", "plain")]
+        .into_iter()
+        .chain(cfg!(feature = "rag").then_some(("--rag", "rag")))
+    {
         let responses = run_mcp(
             &db_path,
             Some(flag),
@@ -161,6 +164,85 @@ fn mcp_mode_flags_conflict_and_require_mcp_even_with_subcommands() -> anyhow::Re
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
         assert!(stderr.contains(error), "{args:?}: {stderr}");
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "rag"))]
+#[test]
+fn rag_request_fails_before_creating_database_without_feature() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db_path = temp.path().join("not-created.db");
+    let output = Command::new(env!("CARGO_BIN_EXE_aimem"))
+        .args(["--mcp", "--rag", "--db-path"])
+        .arg(&db_path)
+        .env("HOME", temp.path())
+        .output()?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--features rag"), "{stderr}");
+    assert!(!db_path.exists());
+    Ok(())
+}
+
+#[cfg(not(feature = "rag"))]
+#[test]
+fn plain_cli_mines_and_finds_text_without_a_model() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let input = temp.path().join("input");
+    std::fs::create_dir(&input)?;
+    std::fs::write(input.join("aimem.yaml"), "wing: test\n")?;
+    let note = "Plain mode searchable note with enough text to form a project drawer.";
+    std::fs::write(input.join("note.md"), note)?;
+    for flag in [None, Some("--no-embed")] {
+        let db = temp.path().join(if flag.is_some() {
+            "flag.db"
+        } else {
+            "default.db"
+        });
+        let cli = || {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_aimem"));
+            cmd.env("HOME", temp.path())
+                .env("GEMINI_API_KEY", "unrelated-test-key")
+                .arg("--db-path")
+                .arg(&db);
+            cmd
+        };
+        let mine = cli().arg("mine").arg(&input).args(flag).output()?;
+        assert!(
+            mine.status.success(),
+            "{}",
+            String::from_utf8_lossy(&mine.stderr)
+        );
+        let search = cli().args(["search", "searchable"]).output()?;
+        assert!(
+            search.status.success(),
+            "{}",
+            String::from_utf8_lossy(&search.stderr)
+        );
+        assert!(String::from_utf8(search.stdout)?.contains(note));
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "rag"))]
+#[test]
+fn explicit_gemini_keys_are_not_ignored_without_rag() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let db = temp.path().join("unused.db");
+    for args in [
+        vec!["mine", ".", "--gemini-key", "test-key"],
+        vec!["search", "query", "--gemini-key", "test-key"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_aimem"))
+            .arg("--db-path")
+            .arg(&db)
+            .env("HOME", temp.path())
+            .args(args)
+            .output()?;
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--features rag"));
+        assert!(!db.exists());
     }
     Ok(())
 }

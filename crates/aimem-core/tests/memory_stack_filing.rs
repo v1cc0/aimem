@@ -1,12 +1,15 @@
+#[cfg(feature = "rag")]
+use aimem_core::LocalEmbedder;
 use aimem_core::embedder::EmbedError;
-use aimem_core::{
-    AimemDb, Config, ContentPart, DrawerFilingRequest, Embedder, LocalEmbedder, MemoryStack,
-};
+use aimem_core::{AimemDb, Config, ContentPart, DrawerFilingRequest, Embedder, MemoryStack};
 use anyhow::Result;
 use async_trait::async_trait;
 use std::sync::Arc;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
+#[cfg(feature = "rag")]
+use std::sync::OnceLock;
 
+#[cfg(feature = "rag")]
 fn shared_local_embedder() -> Arc<LocalEmbedder> {
     static EMBEDDER: OnceLock<Arc<LocalEmbedder>> = OnceLock::new();
     EMBEDDER
@@ -70,8 +73,17 @@ impl Embedder for CountingEmbedder {
 #[tokio::test]
 async fn file_drawer_with_id_inserts_once_and_keeps_metadata() -> Result<()> {
     let db = AimemDb::memory().await?;
+    #[cfg(feature = "rag")]
     let cfg = Config::default();
+    #[cfg(feature = "rag")]
     let stack = MemoryStack::new(db.clone(), shared_local_embedder(), &cfg);
+
+    #[cfg(not(feature = "rag"))]
+    let stack = MemoryStack::new(
+        db.clone(),
+        Arc::new(CountingEmbedder::default()),
+        &Config::default(),
+    );
 
     let inserted = stack
         .file_drawer_with_id(

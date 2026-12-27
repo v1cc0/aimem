@@ -5,7 +5,7 @@ use std::{
     time::Instant,
 };
 
-use aimem_core::{AimemDb, Drawer, Embedder, LocalEmbedder, Searcher};
+use aimem_core::{AimemDb, Drawer, Embedder, Searcher};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
@@ -54,7 +54,7 @@ enum Commands {
 enum BenchMode {
     /// Turso FTS/LIKE keyword path, no embedding model.
     KeywordOnly,
-    /// AiMem hybrid path: keyword + local EmbeddingGemma 2 vector search.
+    /// Keyword + local EmbeddingGemma 2 vector search (requires --features rag).
     Hybrid,
 }
 
@@ -232,8 +232,13 @@ async fn run_tri_memory(
 
     let embedder: Option<Arc<dyn Embedder>> = match mode {
         BenchMode::KeywordOnly => None,
+        #[cfg(not(feature = "rag"))]
+        BenchMode::Hybrid => {
+            bail!("hybrid mode requires rebuilding aimem-bench with --features rag")
+        }
+        #[cfg(feature = "rag")]
         BenchMode::Hybrid => Some(Arc::new(
-            spawn_blocking(LocalEmbedder::new)
+            spawn_blocking(aimem_core::LocalEmbedder::new)
                 .await?
                 .context("initializing local AiMem embedder")?,
         )),
