@@ -29,10 +29,10 @@ cargo install aimem-cli --version 0.6.5 --locked --features rag
 
 npm パッケージに含まれるのは Pi 拡張機能だけです。`aimem` CLI は別途インストールしてください。Git と Pi が必要です（Pi 1.12.0 で動作確認済み。このバージョンには Node.js 22.19.0 以降が必要です）。
 
-1. 先に上記の Plain 版 CLI をインストールし、`aimem --help` に `--codes` があることを確認してください（crates.io の 0.6.0 は非対応）。
+1. 先に上記の Plain 版 CLI をインストールし、`aimem --help` に `--codes` があることを確認してください。
 2. **Pi 拡張機能をインストールします。** 次のどちらか一方だけを使ってください。以前に `~/.pi/agent/extensions/aimem-memory.ts` にシンボリックリンクを作成していた場合は、先に削除してください。
-   - **今すぐ、このチェックアウトのルートで：** `pi install .`
-   - **npm での公開後：** `pi install npm:pi-aimem`
+   - **npm からインストール（推奨）：** `pi install npm:pi-aimem`
+   - **ソースからインストールする場合は、チェックアウトのルートで：** `pi install .`
 
    Git リポジトリ内で Pi を再起動し、`/aimem status` で動作を確認します。
 

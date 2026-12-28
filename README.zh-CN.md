@@ -29,10 +29,10 @@ cargo install aimem-cli --version 0.6.5 --locked --features rag
 
 npm 包只安装 Pi 扩展，不包含 `aimem` 命令行工具。需要 Git 和 Pi（已用 Pi 1.12.0 测试，该版本需要 Node.js 22.19.0 或更新版本）。
 
-1. 先安装上面的 Plain 版 CLI，确认 `aimem --help` 列出了 `--codes`（crates.io 上的 0.6.0 不支持）。
+1. 先安装上面的 Plain 版 CLI，确认 `aimem --help` 列出了 `--codes`。
 2. **安装 Pi 扩展。** 只选一种方式。如果之前通过 `~/.pi/agent/extensions/aimem-memory.ts` 符号链接安装过，请先移除该链接。
-   - **现在，在当前检出副本的根目录运行：** `pi install .`
-   - **npm 发布后：** `pi install npm:pi-aimem`
+   - **从 npm 安装（推荐）：** `pi install npm:pi-aimem`
+   - **从源码安装，在检出副本的根目录运行：** `pi install .`
 
    在一个 Git 仓库中重启 Pi，运行 `/aimem status` 检查安装。
 

@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [26.1228-1] - 2026-12-28
+
+First npm release of `pi-aimem` (`26.1228.1`). This release is for the Pi extension only.
+
+- Install with `pi install npm:pi-aimem`.
+- Project memory requires a separate AiMem 0.6.5 CLI installation with `--codes` support. The npm package does not include the CLI.
+- The extension supports recall of compacted Pi sessions.
+
 ## [0.6.5] - 2026-12-27
 
 This is the final SemVer release. Subsequent releases use calendar versioning.

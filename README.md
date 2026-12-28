@@ -29,10 +29,10 @@ To install Plain from source, run `cargo install --locked --path crates/aimem-cl
 
 The npm package installs only the Pi extension, not the `aimem` CLI. You need Git and Pi (tested with Pi 1.12.0, which requires Node.js 22.19.0 or newer).
 
-1. Install the Plain CLI above first. Confirm `aimem --help` lists `--codes` (missing from crates.io version 0.6.0).
+1. Install the Plain CLI above first. Confirm `aimem --help` lists `--codes`.
 2. **Install the Pi extension.** Use one method only; if you previously installed via a symlink at `~/.pi/agent/extensions/aimem-memory.ts`, remove it first.
-   - **Now, from the root of this checkout:** `pi install .`
-   - **After the npm release:** `pi install npm:pi-aimem`
+   - **From npm (recommended):** `pi install npm:pi-aimem`
+   - **From the root of this source checkout:** `pi install .`
 
    Restart Pi in a Git repository and run `/aimem status` to check the setup.
 
