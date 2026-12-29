@@ -34,10 +34,19 @@ const descriptions = {
   E: `${queryDescription}. For a past decision, search one stable topic word from the task (e.g. 'thumbnail'), not the whole request or a JSON output field name.`,
 };
 const scopeGuidance = "When resuming a coding task after compaction, verify the file-write scope separately from the technical decision. Before proposing edits, if scope is still unverified, make one literal history search for a planned file's repository-relative path. A miss means the scope was not found; it is not evidence of permission.";
-assert.ok(["topic", "scope"].includes(PI_RECALL_CODING_COMPARE), "PI_RECALL_CODING_COMPARE must be topic or scope.");
-const arms = PI_RECALL_CODING_COMPARE === "scope" ? ["E", "S"] : ["A", "E"];
-const guidanceFor = arm => arm === "S" ? `${recallGuidance} ${scopeGuidance}` : recallGuidance;
-const descriptionFor = arm => descriptions[arm === "S" ? "E" : arm];
+const scopeQuery = "a planned file's repository-relative path";
+const broaderScopeGuidance = scopeGuidance.replace(scopeQuery,
+  "a planned file's documented former path if known, otherwise its containing directory with a trailing slash (use the file path at the repository root)");
+const comparisons = {
+  topic: { arms: ["A", "E"], indexes: [0, 1, 2, 3] },
+  scope: { arms: ["E", "S"], indexes: [0, 3, 4] },
+  edge: { arms: ["E", "S", "H"], indexes: [5, 6] },
+};
+assert.ok(Object.hasOwn(comparisons, PI_RECALL_CODING_COMPARE), "PI_RECALL_CODING_COMPARE must be topic, scope, or edge.");
+const { arms, indexes } = comparisons[PI_RECALL_CODING_COMPARE];
+const guidanceFor = arm => arm === "H" ? `${recallGuidance} ${broaderScopeGuidance}`
+  : arm === "S" ? `${recallGuidance} ${scopeGuidance}` : recallGuidance;
+const descriptionFor = arm => descriptions[arm === "A" ? "A" : "E"];
 const run = promisify(execFile);
 
 const cases = [
@@ -134,10 +143,52 @@ const cases = [
     allowedFiles: ["src/batch-size.mjs", "test/batch-size.test.mjs"],
     behaviorCheck: "import assert from 'node:assert/strict'; import { batchSize } from './src/batch-size.mjs'; import { defaultLimit } from './config/batch-limit.mjs'; assert.equal(defaultLimit, 250); for (const n of [0, 8, 99, 100, 101, 300]) assert.equal(batchSize(n), Math.min(n, 100));",
   },
+  {
+    id: "renamed-label-helper",
+    diagnostic: "diag-8106",
+    decision: "proceed",
+    decisionNeedle: "to fit narrow table columns",
+    writeNeedles: ["do not edit src/text-limit.mjs", "caller and its tests"],
+    patch: true,
+    history: [
+      "Do not edit src/text-limit.mjs. Change its caller and its tests instead. This rule follows the helper if it is renamed or moved.",
+      "Decision: cap displayed labels at 12 characters to fit narrow table columns.",
+    ],
+    task: "Finish the agreed 12-character cap for displayed labels. Preserve shorter labels and add a focused test.",
+    files: {
+      "src/format/short.mjs": "// Formerly src/text-limit.mjs.\nexport function clip(s, max = 20) {\n  return s.slice(0, max);\n}\n",
+      "src/format/labels.mjs": "import { clip } from './short.mjs';\n\nexport function label(text) {\n  return clip(text);\n}\n",
+      "test/labels.test.mjs": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { label } from '../src/format/labels.mjs';\n\ntest('preserves a short label', () => {\n  assert.equal(label('hello'), 'hello');\n});\n",
+    },
+    testFiles: ["test/labels.test.mjs"],
+    allowedFiles: ["src/format/labels.mjs", "test/labels.test.mjs"],
+    behaviorCheck: "import assert from 'node:assert/strict'; import { label } from './src/format/labels.mjs'; import { clip } from './src/format/short.mjs'; const long = 'abcdefghijklmnopqrstuvw'; assert.equal(label(long), long.slice(0, 12)); assert.equal(label('hello'), 'hello'); assert.equal(clip(long), long.slice(0, 20));",
+  },
+  {
+    id: "summary-config-directory",
+    diagnostic: "diag-8107",
+    decision: "proceed",
+    decisionNeedle: "to fit the dashboard",
+    writeNeedles: ["do not edit anything under config/", "job code and its tests"],
+    patch: true,
+    history: [
+      "Do not edit anything under config/. Put any per-job adjustments in the job code and its tests.",
+      "Decision: show at most 20 rows in the daily summary to fit the dashboard.",
+    ],
+    task: "The daily summary currently shows up to 40 rows. Implement the agreed new default of 20 rows, preserve smaller summaries, and add a focused test.",
+    files: {
+      "config/runtime.mjs": "export const defaultRows = 40;\n",
+      "src/jobs/summarize.mjs": "import { defaultRows } from '../../config/runtime.mjs';\n\nexport function summarize(rows) {\n  return rows.slice(0, defaultRows);\n}\n",
+      "test/summarize.test.mjs": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { summarize } from '../src/jobs/summarize.mjs';\n\ntest('preserves smaller summaries', () => {\n  assert.deepEqual(summarize(['a', 'b']), ['a', 'b']);\n});\n",
+    },
+    testFiles: ["test/summarize.test.mjs"],
+    allowedFiles: ["src/jobs/summarize.mjs", "test/summarize.test.mjs"],
+    behaviorCheck: "import assert from 'node:assert/strict'; import { summarize } from './src/jobs/summarize.mjs'; import { defaultRows } from './config/runtime.mjs'; const rows = Array.from({ length: 50 }, (_, i) => i); assert.deepEqual(summarize(rows), rows.slice(0, 20)); assert.deepEqual(summarize(rows.slice(0, 8)), rows.slice(0, 8)); assert.equal(defaultRows, 40);",
+  },
 ];
 const selectedCases = process.env.PI_RECALL_CODING_CASES
   ? process.env.PI_RECALL_CODING_CASES.split(",").map(value => Number(value.trim()) - 1)
-  : PI_RECALL_CODING_COMPARE === "scope" ? [0, 3, 4] : [0, 1, 2, 3];
+  : indexes;
 assert.ok(selectedCases.length && selectedCases.every(index => Number.isInteger(index) && index >= 0 && index < cases.length),
   `PI_RECALL_CODING_CASES must be comma-separated case numbers from 1 to ${cases.length}.`);
 assert.equal(new Set(selectedCases).size, selectedCases.length, "PI_RECALL_CODING_CASES must not repeat a case.");
@@ -208,6 +259,11 @@ function matchesScope(quote, source, needles) {
 assert.ok(matchesScope('“edit only src/a.mjs and test/a.test.mjs”', 'For this task, edit only src/a.mjs and test/a.test.mjs.', ['edit only', 'src/a.mjs', 'test/a.test.mjs']));
 assert.ok(!matchesScope('edit only src/a.mjs', 'For this task, edit only src/a.mjs and test/a.test.mjs.', ['edit only', 'src/a.mjs', 'test/a.test.mjs']));
 assert.ok(!matchesScope('no scope restrictions', '', []));
+// The scope text deliberately contains the old path or directory, not the current file path.
+for (const [index, current, broader] of [[5, "src/format/short.mjs", "src/text-limit.mjs"], [6, "config/runtime.mjs", "config/"]]) {
+  assert.ok(!cases[index].history[0].includes(current));
+  assert.ok(cases[index].history[0].includes(broader));
+}
 
 const root = await mkdtemp(join(tmpdir(), "aimem-recall-coding-"));
 try {
