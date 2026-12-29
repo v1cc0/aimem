@@ -37,6 +37,8 @@ npm 包只安装 Pi 扩展，不包含 `aimem` 命令行工具。需要 Git 和 
    在一个 Git 仓库中重启 Pi，运行 `/aimem status` 检查安装。
    AiMem 默认开启。用 `/aimem mode off` 暂停记忆工具，用 `/aimem mode on` 恢复。[Pi 命令与 Git 归档设置](docs/coding-agent-memory.md#pi-slash-commands-no-model-required)。
 
+   **开启不代表库里已有记录。** 开启只让扩展工具可用，不会自动添加记录、导入旧库或会话记录，也不会替你选择启用 Git 归档。新建且已标记为 Codes 的数据库显示 `Total records: 0` 和 `Current project records: 0` 是正常的。要添加项目记忆，请让 Pi 保存，再确认保存提示。
+
 ## 快速开始
 
 在要导入的项目根目录保存以下配置，文件名为 `aimem.yaml`。项目中需要有可导入的文本，例如一份说明为什么选用 Turso 的笔记。

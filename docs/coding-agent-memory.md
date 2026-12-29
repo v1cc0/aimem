@@ -61,6 +61,8 @@ Keep the chosen AiMem database path stable across Pi sessions. A search result i
 
 ## Pi slash commands (no model required)
 
+**An enabled extension can have an empty database.** `/aimem mode on` enables the tools; it does not fill the database, import old databases or session transcripts, or opt you into Git archiving. A new marked Codes database normally shows `Total records: 0` and `Current project records: 0` in `/aimem status` from a Git checkout. Pi saves a project memory only when you ask it to save one and confirm the save.
+
 | Command | What it does |
 | --- | --- |
 | `/aimem status` | Shows the extension mode. When on, also shows the database path and Drawer count plus current project details inside Git. When off, it does not open the database. |

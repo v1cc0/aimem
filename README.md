@@ -37,6 +37,8 @@ The npm package installs only the Pi extension, not the `aimem` CLI. You need Gi
    Restart Pi in a Git repository and run `/aimem status` to check the setup.
    AiMem is on by default. Use `/aimem mode off` to pause its memory tools and `/aimem mode on` to restore them. [Pi commands and Git archive opt-in](docs/coding-agent-memory.md#pi-slash-commands-no-model-required).
 
+   **On does not mean the database has records.** It enables the extension’s tools; it does not fill the database, import old databases or session transcripts, or opt you into Git archiving. `Total records: 0` and `Current project records: 0` are normal for a new marked Codes database. To add a project memory, ask Pi to save it and confirm the save.
+
 ## Quick start
 
 Save this as `aimem.yaml` in the project you want to index. Put some text in that project, for example a note about why you chose Turso.

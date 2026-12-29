@@ -4,8 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [26.1229-1] - 2026-12-29
+
 - **Breaking (`pi-aimem`):** `/aimem mode [on|off]` is now the extension switch, defaulting to `on`. Use `/aimem capture on` or `/aimem capture off` in place of the old `mode fastforward` and `mode selected` commands. Existing archive approvals and cursors are kept.
-- Compacted session recall respects active-branch context edits: omitted text stays out of search and read; replacement text supersedes the original. Pi's native compaction and raw session log are unchanged.
+- Added optional nearby excerpts to compacted-session reads so agents can inspect adjacent rationale or constraints by explicit request. Search results, default reads, and Pi's native compaction are unchanged.
+- Compacted session recall respects active-branch context edits: omitted text stays out of search and read; replacement text supersedes the original.
+- Clarified that AiMem mode enables tools but does not populate a fresh database, import old data, or enable Git capture; confirmed memory saves are explicit.
 
 ## [26.1228-1] - 2026-12-28
 
