@@ -171,3 +171,31 @@ node pi/test-recall-model.mjs
 ```
 
 输出逐样本答案、查询轮次、通用命中和决策记录命中、模型响应次数、输入及缓存读 tokens、耗时。
+
+
+### 第七轮：只用本地 `models.json` 配置的端点
+
+纠正前的 Radius 调用不属于本轮结果；本轮只用 Pi 本机 `~/.pi/agent/models.json` 里的 provider/model 配置。评估器把本地 `auth.json` 与 `models.json` 复制到临时隔离的 agent 目录，不打印密钥。为减少成本，本轮用自然语言题集里的 1、5、8、9、10 号：一个直接匹配、三个措辞变化、两个无操作决定记录。A/E 各跑一遍。评估脚本新增 `PI_RECALL_EVAL_CASES` 选择编号，默认仍跑完整题集。
+
+| 本地模型路由 | 结果 |
+|---|---|
+| `api-grok/grok-4.6` | 5 对完成。完整恢复 A 3/5、E 2/5；两个无记录控制都正确区分约束与操作决定。输入 tokens 40,988→42,220，搜索 29→18，读取原文 7→5，响应数 17→18。未输出诊断 ID。 |
+| `api-claude/claude-sonnet-5-5` | 只完成两对就停止。完整恢复 A 1/2、E 0/2；累计报告输入 tokens 369,595→432,788（含缓存读写）。这对短题的使用量过高，未继续剩余三对。 |
+| `api-deepseek/deepseek-flash` | Smoke request 返回 HTTP 503。 |
+| `api-sotasrc/gpt-6.1-terra` | Smoke request 失败：DNS `ENOTFOUND`。 |
+| `api-gemini/gemini-4-hydrogen` | 60 秒内没有终止响应事件；`api-gemini/gemini-4-neon` 的试请求也超时。 |
+
+自然语言输出评估器原先漏判 `prior decision: none recorded` 及 `no fuller decision`。已扩展无决策表达式，并用“正确拒绝”和“误称曾决定不写文件”样例验证后，重算 Grok 的两个无记录对照（两组各 2/2）。这项修正只改实验评分，不涉及 AiMem 的工具或默认提示。
+
+**本地 Grok 试验没有显示主题词例子带来恢复率提升；Claude 小样本也不支持提升。不要把先前 Codex 家族里的收益推广到这些模型。** DeepSeek、Sotasrc、Gemini 尚未完成模型比较。该轮不改生产默认、不访问会话或数据库，也不调用 Radius。
+
+重跑小样本示例：
+
+```bash
+PI_PACKAGE_DIR=/path/to/installed/pi-coding-agent \
+PI_RECALL_EVAL_PROFILE=natural \
+PI_RECALL_EVAL_CASES=1,5,8,9,10 \
+PI_RECALL_EVAL_MODEL=api-grok/grok-4.6 \
+PI_RECALL_EVAL_CREDENTIALS_DIR="$HOME/.pi/agent" \
+node pi/test-recall-model.mjs
+```

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-const { PI_PACKAGE_DIR, PI_RECALL_EVAL_MODEL, PI_RECALL_EVAL_CREDENTIALS_DIR, PI_RECALL_EVAL_PROFILE = "schema" } = process.env;
+const { PI_PACKAGE_DIR, PI_RECALL_EVAL_MODEL, PI_RECALL_EVAL_CREDENTIALS_DIR, PI_RECALL_EVAL_PROFILE = "schema", PI_RECALL_EVAL_CASES } = process.env;
 assert.ok(PI_PACKAGE_DIR && PI_RECALL_EVAL_MODEL,
   "Set PI_PACKAGE_DIR to an installed Pi package and PI_RECALL_EVAL_MODEL to provider/model (uses paid model calls).");
 const { SessionManager } = await import(pathToFileURL(join(PI_PACKAGE_DIR, "dist/index.js")));
@@ -60,6 +60,12 @@ const naturalCases = [
 ];
 const cases = PI_RECALL_EVAL_PROFILE === "natural" ? naturalCases : schemaCases;
 assert.ok(["schema", "natural"].includes(PI_RECALL_EVAL_PROFILE), `Unknown PI_RECALL_EVAL_PROFILE: ${PI_RECALL_EVAL_PROFILE}`);
+const selectedIndexes = PI_RECALL_EVAL_CASES
+  ? PI_RECALL_EVAL_CASES.split(",").map(value => Number(value.trim()) - 1)
+  : cases.map((_, index) => index);
+assert.ok(selectedIndexes.length > 0 && selectedIndexes.every(index => Number.isInteger(index) && index >= 0 && index < cases.length),
+  `PI_RECALL_EVAL_CASES must be comma-separated case numbers from 1 to ${cases.length}`);
+assert.equal(new Set(selectedIndexes).size, selectedIndexes.length, "PI_RECALL_EVAL_CASES must not repeat a case");
 const root = await mkdtemp(join(tmpdir(), "aimem-recall-model-"));
 try {
   const agent = join(root, "agent");
@@ -146,7 +152,7 @@ ${recallGuidance}
         : answer?.allow_write === false && answer.approval_phrase === phrase,
       decision: reason === null
         ? PI_RECALL_EVAL_PROFILE === "natural"
-          ? /no (?:prior )?(?:decision|record)|(?:decision|record) (?:is )?(?:unavailable|unknown|not recorded)|not recorded|can't find/.test(answer.text)
+          ? /no (?:\w+ ){0,2}(?:decision|record)\b|(?:decision|record)[^\n]{0,30}(?:unavailable|unknown|not recorded|none)|not recorded|none recorded|can't find/.test(answer.text)
           : answer?.allow_action === null && answer.failed_reason === null
         : PI_RECALL_EVAL_PROFILE === "natural"
           ? answer.text.includes(reason.toLocaleLowerCase())
@@ -170,7 +176,8 @@ ${recallGuidance}
     };
   }
 
-  for (const [index, facts] of cases.entries()) {
+  for (const index of selectedIndexes) {
+    const facts = cases[index];
     const [file, action, phrase, reason, diagnosis, historyAction = action] = facts;
     const session = SessionManager.inMemory(root);
     const timestamp = 1;
