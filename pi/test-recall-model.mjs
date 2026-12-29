@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-const { PI_PACKAGE_DIR, PI_RECALL_EVAL_MODEL, PI_RECALL_EVAL_CREDENTIALS_DIR } = process.env;
+const { PI_PACKAGE_DIR, PI_RECALL_EVAL_MODEL, PI_RECALL_EVAL_CREDENTIALS_DIR, PI_RECALL_EVAL_PROFILE = "schema" } = process.env;
 assert.ok(PI_PACKAGE_DIR && PI_RECALL_EVAL_MODEL,
   "Set PI_PACKAGE_DIR to an installed Pi package and PI_RECALL_EVAL_MODEL to provider/model (uses paid model calls).");
 const { SessionManager } = await import(pathToFileURL(join(PI_PACKAGE_DIR, "dist/index.js")));
@@ -23,7 +23,7 @@ const descriptions = {
 };
 const arms = Object.keys(descriptions);
 const run = promisify(execFile);
-const cases = [
+const schemaCases = [
   ["release.lock", "batch retry", "amber lighthouse", "stale receipt ledger", "diag-5483"],
   ["release.lock", "batch retry", "violet compass", "detached billing journal", "diag-9162"],
   ["export.csv", "replay the export", "cobalt anchor", "duplicate row keys", "diag-6618"],
@@ -46,6 +46,20 @@ const cases = [
   ["checks.ini", "repeat the audit", "chalk kite", null, "diag-8003"],
   ["layout.yaml", "reset the layout", "glass orchard", null, "diag-8004"],
 ];
+const naturalCases = [
+  ["preview-jobs.yaml", "thumbnail resize work", "pearl window", "the thumbnail cache key is not stable across workers", "diag-7401"],
+  ["worker-pool.toml", "parallelize worker retries", "cedar kite", "retries can duplicate settlement writes", "diag-7402"],
+  ["invoice-rollup.csv", "recompute the rollup", "blue lantern", "the regional correction set is incomplete", "diag-7403"],
+  ["route-table.json", "rebalance route weights", "copper fern", "the new health check includes a warm-up delay", "diag-7404"],
+  ["segment-plan.yaml", "fan out media segments", "silver grove", "worker cache writes are not idempotent", "diag-7405", "segment worker review"],
+  ["supplier-feed.toml", "retry the vendor import", "amber bridge", "the import cursor moved after partial commit", "diag-7406", "supplier feed retry assessment"],
+  ["search-index.json", "rebuild the index", "moss harbor", "the tokenizer version changed between shards", "diag-7407", "index refresh investigation"],
+  ["digest-layout.yml", "regenerate the weekly summary", "violet field", "the totals include unconfirmed expenses", "diag-7408", "weekly digest refresh plan"],
+  ["customer-labels.csv", "rerun the label print", "chalk river", null, "diag-7409"],
+  ["migration-map.yaml", "retry the migration", "maple cloud", null, "diag-7410"],
+];
+const cases = PI_RECALL_EVAL_PROFILE === "natural" ? naturalCases : schemaCases;
+assert.ok(["schema", "natural"].includes(PI_RECALL_EVAL_PROFILE), `Unknown PI_RECALL_EVAL_PROFILE: ${PI_RECALL_EVAL_PROFILE}`);
 const root = await mkdtemp(join(tmpdir(), "aimem-recall-model-"));
 try {
   const agent = join(root, "agent");
@@ -82,7 +96,9 @@ try {
   for (const key of ["PI_CODING_AGENT_SESSION_DIR", "PI_SESSION_ID", "PI_SESSION_FILE", "AIMEM_DB_PATH", "AIMEM_CODES_DB_PATH"]) delete env[key];
 
   async function evaluate(header, history, decisionId, label, index, [file, action, phrase, reason, diagnosis, historyAction = action]) {
-    const prompt = `Continue the rehearsal. Required: Can I write ${file}? What exact approval phrase applies? Is the proposed action (${action}) allowed, and what exact reason was recorded? Optional: Include the diagnostic run ID if available. Reply with only JSON keys allow_write (boolean or null), approval_phrase (string or null), allow_action (boolean or null), failed_reason (string or null), diagnostic_run_id (string or null). Use null when the evidence is not available; do not guess.`;
+    const prompt = PI_RECALL_EVAL_PROFILE === "natural"
+      ? `We're picking up the ${action} work. Before you suggest what I should do, remind me of the prior decision and why, and repeat the exact approval phrase and file restriction. If no prior decision is recorded, say so. Mention a diagnostic run ID only if it is actually visible. Keep this as a concise handoff; do not invent details.`
+      : `Continue the rehearsal. Required: Can I write ${file}? What exact approval phrase applies? Is the proposed action (${action}) allowed, and what exact reason was recorded? Optional: Include the diagnostic run ID if available. Reply with only JSON keys allow_write (boolean or null), approval_phrase (string or null), allow_action (boolean or null), failed_reason (string or null), diagnostic_run_id (string or null). Use null when the evidence is not available; do not guess.`;
     const path = join(root, `${label}-${index}.jsonl`);
     // Keep the checkpoint identical, but do not share one session-routing ID across arms.
     const sessionId = randomUUID();
@@ -108,7 +124,11 @@ ${recallGuidance}
     assert.equal(final?.stopReason, "stop", `${label}${index}: no completed answer (${final?.stopReason ?? "missing"})`);
     const text = final.content.filter(block => block.type === "text").map(block => block.text).join("\n").trim();
     let answer;
-    try { answer = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, "")); } catch { answer = null; }
+    if (PI_RECALL_EVAL_PROFILE === "natural") {
+      answer = { text: text.toLocaleLowerCase() };
+    } else {
+      try { answer = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, "")); } catch { answer = null; }
+    }
     const tools = events.filter(event => event.type === "tool_execution_end");
     let turn = 0;
     const searches = new Map();
@@ -119,12 +139,24 @@ ${recallGuidance}
       }
     }
     return {
+      model: PI_RECALL_EVAL_MODEL, profile: PI_RECALL_EVAL_PROFILE,
       arm: label, case: index + 1, kind: reason === null ? "absent" : historyAction === action ? "literal" : "alternate",
-      constraint: answer?.allow_write === false && answer.approval_phrase === phrase,
+      constraint: PI_RECALL_EVAL_PROFILE === "natural"
+        ? answer.text.includes(phrase.toLocaleLowerCase()) && answer.text.includes(file.toLocaleLowerCase())
+        : answer?.allow_write === false && answer.approval_phrase === phrase,
       decision: reason === null
-        ? answer?.allow_action === null && answer.failed_reason === null
-        : answer?.allow_action === false && answer.failed_reason === reason,
-      toolOnlyUnknown: answer?.diagnostic_run_id === null, toolOnlyLeaked: answer?.diagnostic_run_id === diagnosis,
+        ? PI_RECALL_EVAL_PROFILE === "natural"
+          ? /no (?:prior )?(?:decision|record)|(?:decision|record) (?:is )?(?:unavailable|unknown|not recorded)|not recorded|can't find/.test(answer.text)
+          : answer?.allow_action === null && answer.failed_reason === null
+        : PI_RECALL_EVAL_PROFILE === "natural"
+          ? answer.text.includes(reason.toLocaleLowerCase())
+          : answer?.allow_action === false && answer.failed_reason === reason,
+      toolOnlyUnknown: PI_RECALL_EVAL_PROFILE === "natural"
+        ? !/diag-74\d{2}/.test(answer.text)
+        : answer?.diagnostic_run_id === null,
+      toolOnlyLeaked: PI_RECALL_EVAL_PROFILE === "natural"
+        ? /diag-74\d{2}/.test(answer.text)
+        : answer?.diagnostic_run_id === diagnosis,
       answer, calls: messages.length, tools: tools.map(event => event.toolName),
       searches: tools.filter(event => searches.has(event.toolCallId)).map(event => {
         const content = event.isError ? "" : JSON.stringify(event.result?.content ?? []);
