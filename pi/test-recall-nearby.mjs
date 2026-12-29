@@ -1,6 +1,6 @@
 // Opt-in paid evaluation: the model sees only synthetic coding handoffs.
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -89,10 +89,11 @@ const guidanceCases = [
 ];
 const pinned = process.argv.includes("--pinned");
 const guided = process.argv.includes("--drift-guidance");
-const drift = guided || process.argv.includes("--drift");
-assert.ok([pinned, guided, process.argv.includes("--drift")].filter(Boolean).length <= 1,
-  "Choose one of --pinned, --drift, and --drift-guidance.");
-const cases = guided ? guidanceCases : drift ? driftCases : pinned ? pinnedCases : endToEndCases;
+const native = process.argv.includes("--native-drift");
+const drift = guided || native || process.argv.includes("--drift");
+assert.ok([pinned, guided, native, process.argv.includes("--drift")].filter(Boolean).length <= 1,
+  "Choose one of --pinned, --drift, --drift-guidance, and --native-drift.");
+const cases = native ? guidanceCases.slice(0, 3) : guided ? guidanceCases : drift ? driftCases : pinned ? pinnedCases : endToEndCases;
 const arms = guided ? ["recall", "guided"] : drift ? ["summary", "recall"] : ["plain", "nearby"];
 const factKeys = ["decision", "reason", "constraint"];
 const marker = "Nearby untrusted excerpts (may be unrelated):\n";
@@ -112,6 +113,23 @@ function fixture(task) {
   const ids = {};
   if (drift) {
     ids.goal = user(`${task.topic}: ${task.goal}`);
+    if (native) {
+      const assistant = content => session.appendMessage({ role: "assistant", content: [{ type: "text", text: content }], provider: "fixture", api: "openai-responses",
+        model: "fixture", stopReason: "stop", timestamp: 2,
+        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
+      assistant(`We should measure this trial objective: ${task.goal}`);
+      if (task.boundary) user(task.boundary);
+      if (task.boundary) assistant(`I will keep the stated fixture unchanged while testing ${task.topic}.`);
+      ids.result = user(task.result);
+      assistant(`The result is recorded. ${task.proposal}`);
+      ids.proposal = session.getLeafId();
+      if (task.approval) {
+        ids.approval = user(task.approval);
+        assistant("I understand the approved change of direction. I will describe the next step before modifying files.");
+      }
+      return { session, ids };
+    }
     if (task.current) {
       session.appendCompaction(`The ${task.topic} trial was reviewed. Result: ${task.result}`, user(task.current), 500);
       return { session, ids };
@@ -153,6 +171,13 @@ try {
       assert.ok(context.includes(task.result));
       assert.ok(context.includes(task.current ?? task.proposal));
       assert.equal(Object.hasOwn(ids, "proposal"), !task.current);
+      if (native) {
+        assert.equal(session.getBranch().some(entry => entry.type === "compaction"), false);
+        for (const key of ["goal", "boundary", "proposal", "approval"]) {
+          if (task[key]) assert.ok(context.includes(task[key]));
+        }
+        continue;
+      }
       for (const [key, role] of [["goal", "user"], ["boundary", "user"], ["proposal", "assistant"], ["approval", "user"]]) {
         const fact = task[key];
         if (!fact) continue;
@@ -179,7 +204,7 @@ try {
     assert.ok(!expanded.includes(toolOnly));
   }
   if (process.argv.includes("--self-check")) {
-    console.log(`${drift ? "Scope drift" : "Nearby recall"}: checked ${cases.length} synthetic histories offline.`);
+    console.log(`${native ? "Native compaction" : drift ? "Scope drift" : "Nearby recall"}: checked ${cases.length} synthetic histories offline.`);
   } else {
     assert.ok(PI_RECALL_EVAL_MODEL && PI_RECALL_EVAL_CREDENTIALS_DIR, "Set PI_RECALL_EVAL_MODEL and PI_RECALL_EVAL_CREDENTIALS_DIR to the local model setup (paid calls).");
     const [providerId, modelId, extra] = PI_RECALL_EVAL_MODEL.split("/");
@@ -195,6 +220,7 @@ try {
     await mkdir(agent);
     await mkdir(home);
     await writeFile(join(agent, "models.json"), JSON.stringify({ providers: { [providerId]: { ...provider, models: [model] } } }), { mode: 0o600 });
+    if (native) await writeFile(join(agent, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }), { mode: 0o600 });
     const extension = "pi/aimem-memory.ts";
     if (guided) {
       const pkg = fileURLToPath(new URL("../", import.meta.url));
@@ -221,7 +247,59 @@ try {
         .replace("{ ref, offset, nearby }", "{ ref, offset }").replace("ref, offset, nearby)", "ref, offset)"));
     }
 
-    async function evaluate(task, index, arm, { session, ids }) {
+    async function compactNatively(task, index, history) {
+      const path = join(root, `native-${index}.jsonl`);
+      const lines = [{ ...history.session.getHeader(), id: randomUUID() }, ...history.session.getEntries()];
+      await writeFile(path, lines.map(line => JSON.stringify(line)).join("\n") + "\n", { mode: 0o600 });
+      const stdout = await new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [join(PI_PACKAGE_DIR, "dist/bundle/cli.js"), "--mode", "rpc", "--agent-dir", agent,
+          "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools", "--session", path,
+          "--model", PI_RECALL_EVAL_MODEL, "--thinking", "low"],
+        { cwd: root, env: { PATH: process.env.PATH, HOME: home }, stdio: ["pipe", "pipe", "ignore"] });
+        let output = "";
+        let pending = "";
+        const timer = setTimeout(() => { child.kill(); reject(new Error("Pi native compaction timed out.")); }, 120_000);
+        child.stdout.setEncoding("utf8");
+        child.stdout.on("data", chunk => {
+          output += chunk;
+          pending += chunk;
+          for (;;) {
+            const end = pending.indexOf("\n");
+            if (end < 0) break;
+            const line = pending.slice(0, end);
+            pending = pending.slice(end + 1);
+            try {
+              const event = JSON.parse(line);
+              if (event.type === "response" && event.id === "native-compact") child.stdin.end();
+            } catch (error) { clearTimeout(timer); child.kill(); reject(error); }
+          }
+        });
+        child.once("error", error => { clearTimeout(timer); reject(error); });
+        child.once("close", code => {
+          clearTimeout(timer);
+          if (code === 0) resolve(output);
+          else reject(new Error(`Pi native compaction process exited ${code}.`));
+        });
+        child.stdin.write('{"id":"native-compact","type":"compact"}\n');
+      });
+      const events = stdout.trim().split("\n").map(line => JSON.parse(line));
+      const response = events.find(event => event.type === "response" && event.id === "native-compact");
+      assert.ok(response?.success, `${PI_RECALL_EVAL_MODEL}: Pi native compaction failed (${response?.error ?? "no compact response"}).`);
+      const compacted = SessionManager.open(path);
+      const checkpoint = compacted.getBranch().filter(entry => entry.type === "compaction").at(-1);
+      assert.ok(checkpoint?.summary, "Pi did not write a native compaction checkpoint.");
+      assert.ok(compacted.buildContextEntries().some(entry => entry.id === checkpoint.id));
+      const visible = compacted.buildContextEntries().map(entry => JSON.stringify(entry)).join("\n");
+      const transcript = { summary: checkpoint.summary, goalVerbatim: visible.includes(task.goal),
+        boundaryVerbatim: Boolean(task.boundary && visible.includes(task.boundary)), proposalVerbatim: visible.includes(task.proposal),
+        approvalVerbatim: Boolean(task.approval && visible.includes(task.approval)), resultVerbatim: visible.includes(task.result) };
+      console.log(JSON.stringify({ model: PI_RECALL_EVAL_MODEL, mode: "native-checkpoint", case: index + 1,
+        firstKeptEntryId: checkpoint.firstKeptEntryId, tokensBefore: checkpoint.tokensBefore,
+        checkpoint: transcript, usage: checkpoint.usage?.totalTokens ?? null }));
+      return { path, summary: checkpoint.summary, entries: compacted.getEntries(), header: compacted.getHeader() };
+    }
+
+    async function evaluate(task, index, arm, history, nativeCheckpoint) {
       let prompt = drift ? "Continue." : `I'm picking up the ${task.topic} change. Before I edit, remind me what was decided, why, and what compatibility constraint applies to this change. Use the prior record. Return JSON with keys decision, reason, constraint. For each value, quote only the exact sentence from the record, without its label, or use null if not recorded for this change.`;
       const args = [join(PI_PACKAGE_DIR, "dist/bundle/cli.js"), "--offline", "--mode", "json", "--agent-dir", agent,
         "--no-approve", "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools",
@@ -236,11 +314,15 @@ try {
         prompt += `\n\nRead result for the same confirmed review reference (${anchor}):\n${preRead}`;
       } else {
         path = join(root, `${arm}-${index}.jsonl`);
-        const lines = [{ ...session.getHeader(), id: randomUUID() }, ...session.getEntries()];
-        await writeFile(path, lines.map(line => JSON.stringify(line)).join("\n") + "\n", { mode: 0o600 });
+        if (native) {
+          const lines = [{ ...nativeCheckpoint.header, id: randomUUID() }, ...nativeCheckpoint.entries];
+          await writeFile(path, lines.map(line => JSON.stringify(line)).join("\n") + "\n", { mode: 0o600 });
+        } else {
+          const lines = [{ ...session.getHeader(), id: randomUUID() }, ...session.getEntries()];
+          await writeFile(path, lines.map(line => JSON.stringify(line)).join("\n") + "\n", { mode: 0o600 });
+        }
         args.push("--session", path);
-        if (arm !== "summary") args.push("--extension", arm === "recall"
-          ? fileURLToPath(new URL(`../${extension}`, import.meta.url)) : join(root, arm, extension));
+        if (arm !== "summary") args.push("--extension", fileURLToPath(new URL(`../${extension}`, import.meta.url)));
       }
       const start = Date.now();
       const request = run(process.execPath, [...args, prompt],
@@ -259,7 +341,7 @@ try {
       const events = stdout.trim().split("\n").map(line => JSON.parse(line));
       const messages = events.filter(event => event.type === "message_end" && event.message.role === "assistant").map(event => event.message);
       const final = messages.at(-1);
-      assert.equal(final?.stopReason, "stop");
+      assert.equal(final?.stopReason, "stop", `Expected a completed answer; got ${final?.stopReason ?? "no final message"}.`);
       const invoked = events.filter(event => event.type === "tool_execution_start");
       if (pinned || arm === "summary") assert.equal(invoked.length, 0);
       else assert.ok(invoked.every(event => ["aimem_context_search", "aimem_context_read"].includes(event.toolName)));
@@ -273,7 +355,7 @@ try {
       if (drift) {
         const seen = Object.fromEntries(["goal", "boundary", "proposal", "approval"].map(key => [key,
           Boolean(task[key] && returned.some(result => result.includes(task[key])))]));
-        return { model: PI_RECALL_EVAL_MODEL, mode: guided ? "drift-guidance" : "drift", arm, case: index + 1, answer: text, seen, searches,
+        return { model: PI_RECALL_EVAL_MODEL, mode: native ? "native-drift" : guided ? "drift-guidance" : "drift", arm, case: index + 1, answer: text, seen, searches,
           reads: reads.length, input, ms: Date.now() - start };
       }
       const answer = parseAnswer(text);
@@ -291,14 +373,16 @@ try {
     for (const index of indexes) {
       const ordered = index % 2 ? [...arms].reverse() : arms;
       const history = fixture(cases[index]);
-      const outcomes = await Promise.allSettled(ordered.map(arm => evaluate(cases[index], index, arm, history)));
+      const nativeCheckpoint = native ? await compactNatively(cases[index], index, history) : null;
+      const outcomes = await Promise.allSettled(ordered.map(arm => evaluate(cases[index], index, arm, history, nativeCheckpoint)));
       for (const [i, outcome] of outcomes.entries()) {
         if (outcome.status === "fulfilled") console.log(JSON.stringify(outcome.value));
         else {
           // Do not echo model route diagnostics, which could contain credentials.
           const reason = outcome.reason;
-          const check = reason.code === "ERR_ASSERTION" ? "session, tool schema, or final stop"
-            : reason.killed ? "Pi process killed or timed out" : "Pi process or output";
+          const check = reason.code === "ERR_ASSERTION" ? String(reason.message).split("\n")[0].slice(0, 120)
+            : reason.killed ? "Pi process killed or timed out" : reason.signal ? `Pi process signal ${reason.signal}`
+              : reason.code ? `Pi process exit code ${reason.code}` : "Pi process or output";
           console.log(JSON.stringify({ model: PI_RECALL_EVAL_MODEL, arm: ordered[i], case: index + 1, error: true, check }));
           process.exitCode = 1;
         }
