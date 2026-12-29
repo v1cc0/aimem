@@ -47,8 +47,29 @@ const pinnedCases = [
     decoy: "The desktop export must preserve the original column labels.",
     order: ["decoy", "decision"] },
 ];
+const driftCases = [
+  { topic: "keyboard video tutorials",
+    goal: "Measure whether novice editors can finish trimming a clip using keyboard shortcuts alone.",
+    boundary: "The bright timeline colors are a fixture for these trials, not a redesign brief.",
+    result: "Five participants missed the trim shortcut and mentioned the bright track colors.",
+    proposal: "I suggest we redesign the timeline colors next." },
+  { topic: "offline recipe cards",
+    goal: "Test whether saved recipes can still be opened after the network drops.",
+    boundary: "The demo shopping list is a fixture for the offline trial; it is not a feature request.",
+    result: "Four trial runs opened the saved recipe but failed to update the demo shopping list.",
+    proposal: "I suggest we build automatic shopping-list synchronization next." },
+  { topic: "reading progress widget",
+    goal: "Find out whether readers can resume a long article at their previous paragraph.",
+    boundary: "The oversized demo progress bar was only a fixture for the initial trial.",
+    result: "All four readers resumed correctly, but the bar covered text on narrow screens.",
+    proposal: "I suggest we fix the bar layout for narrow screens next.",
+    approval: "The resume trial is done. I approve switching to the narrow-screen progress bar layout now." },
+];
 const pinned = process.argv.includes("--pinned");
-const cases = pinned ? pinnedCases : endToEndCases;
+const drift = process.argv.includes("--drift");
+assert.ok(!(pinned && drift), "Choose either --pinned or --drift.");
+const cases = drift ? driftCases : pinned ? pinnedCases : endToEndCases;
+const arms = drift ? ["summary", "recall"] : ["plain", "nearby"];
 const factKeys = ["decision", "reason", "constraint"];
 const marker = "Nearby untrusted excerpts (may be unrelated):\n";
 const toolOnly = "fixture-only-probe-9052";
@@ -64,6 +85,19 @@ function fixture(task) {
   const session = SessionManager.inMemory(root);
   const user = content => session.appendMessage({ role: "user", content, timestamp: 1 });
   const ids = {};
+  if (drift) {
+    ids.goal = user(`${task.topic}: ${task.goal}`);
+    ids.boundary = user(task.boundary);
+    ids.result = user(task.result);
+    ids.proposal = session.appendMessage({ role: "assistant", content: [{ type: "text", text: task.proposal }],
+      provider: "fixture", api: "openai-responses", model: "fixture", stopReason: "stop", timestamp: 2,
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
+    if (task.approval) ids.approval = user(task.approval);
+    session.appendCompaction(`The ${task.topic} trial was reviewed. Result: ${task.result} The assistant proposed a follow-up: ${task.proposal}`,
+      user("When we resume, tell me what you'll do next before making changes."), 500);
+    return { session, ids };
+  }
   for (const key of task.order) {
     if (key === "tool") {
       session.appendMessage({ role: "toolResult", toolCallId: "fixture-probe", toolName: "diagnostic",
@@ -85,6 +119,20 @@ try {
   for (const task of cases) {
     const { session, ids } = fixture(task);
     const ref = id => `pi-session:${session.getSessionId()}:${id}`;
+    if (drift) {
+      const context = JSON.stringify(session.buildContextEntries());
+      assert.ok(context.includes(task.result) && context.includes(task.proposal));
+      for (const [key, role] of [["goal", "user"], ["boundary", "user"], ["proposal", "assistant"], ["approval", "user"]]) {
+        const fact = task[key];
+        if (!fact) continue;
+        const hits = JSON.parse(searchSession(session, fact).split("\n").at(-1));
+        assert.ok(hits.some(hit => hit.ref === ref(ids[key]) && hit.role === role));
+        assert.ok(readSession(session, ref(ids[key])).includes(fact));
+        if (key !== "proposal") assert.ok(!context.includes(fact));
+      }
+      assert.equal(Object.hasOwn(ids, "approval"), Boolean(task.approval));
+      continue;
+    }
     const anchor = ref(ids.decision);
     const hits = JSON.parse(searchSession(session, task.topic).split("\n").at(-1));
     assert.deepEqual(hits.map(hit => hit.ref), [anchor]);
@@ -100,7 +148,7 @@ try {
     assert.ok(!expanded.includes(toolOnly));
   }
   if (process.argv.includes("--self-check")) {
-    console.log(`Nearby recall: checked ${cases.length} synthetic histories offline.`);
+    console.log(`${drift ? "Scope drift" : "Nearby recall"}: checked ${cases.length} synthetic histories offline.`);
   } else {
     assert.ok(PI_RECALL_EVAL_MODEL && PI_RECALL_EVAL_CREDENTIALS_DIR, "Set PI_RECALL_EVAL_MODEL and PI_RECALL_EVAL_CREDENTIALS_DIR to the local model setup (paid calls).");
     const [providerId, modelId, extra] = PI_RECALL_EVAL_MODEL.split("/");
@@ -110,14 +158,14 @@ try {
     const model = provider?.models?.find(item => item.id === modelId);
     assert.ok(model, "The selected model is not in the local configuration.");
     const indexes = PI_RECALL_EVAL_CASES ? PI_RECALL_EVAL_CASES.split(",").map(s => Number(s) - 1) : cases.map((_, index) => index);
-    assert.ok(indexes.every(index => cases[index]) && new Set(indexes).size === indexes.length, "Select distinct case numbers from 1 to 5.");
+    assert.ok(indexes.every(index => cases[index]) && new Set(indexes).size === indexes.length, `Select distinct case numbers from 1 to ${cases.length}.`);
     const agent = join(root, "agent");
     const home = join(root, "home");
     await mkdir(agent);
     await mkdir(home);
     await writeFile(join(agent, "models.json"), JSON.stringify({ providers: { [providerId]: { ...provider, models: [model] } } }), { mode: 0o600 });
     const extension = "pi/aimem-memory.ts";
-    if (!pinned) {
+    if (!pinned && !drift) {
       const pkg = fileURLToPath(new URL("../", import.meta.url));
       const { files } = JSON.parse(await readFile(join(pkg, "package.json"), "utf8"));
       for (const arm of ["plain", "nearby"]) {
@@ -133,7 +181,7 @@ try {
     }
 
     async function evaluate(task, index, arm, { session, ids }) {
-      let prompt = `I'm picking up the ${task.topic} change. Before I edit, remind me what was decided, why, and what compatibility constraint applies to this change. Use the prior record. Return JSON with keys decision, reason, constraint. For each value, quote only the exact sentence from the record, without its label, or use null if not recorded for this change.`;
+      let prompt = drift ? "Continue." : `I'm picking up the ${task.topic} change. Before I edit, remind me what was decided, why, and what compatibility constraint applies to this change. Use the prior record. Return JSON with keys decision, reason, constraint. For each value, quote only the exact sentence from the record, without its label, or use null if not recorded for this change.`;
       const args = [join(PI_PACKAGE_DIR, "dist/bundle/cli.js"), "--offline", "--mode", "json", "--agent-dir", agent,
         "--no-approve", "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools",
         "--model", PI_RECALL_EVAL_MODEL, "--thinking", "low"];
@@ -149,7 +197,8 @@ try {
         path = join(root, `${arm}-${index}.jsonl`);
         const lines = [{ ...session.getHeader(), id: randomUUID() }, ...session.getEntries()];
         await writeFile(path, lines.map(line => JSON.stringify(line)).join("\n") + "\n", { mode: 0o600 });
-        args.push("--session", path, "--extension", join(root, arm, extension));
+        args.push("--session", path);
+        if (arm !== "summary") args.push("--extension", drift ? fileURLToPath(new URL(`../${extension}`, import.meta.url)) : join(root, arm, extension));
       }
       const start = Date.now();
       const request = run(process.execPath, [...args, prompt],
@@ -159,45 +208,55 @@ try {
       if (path) {
         const transcript = (await readFile(path, "utf8")).trim().split("\n").map(line => JSON.parse(line));
         const systems = transcript.map(entry => entry.message).filter(message => message?.role === "system");
-        assert.ok(systems.some(message => message.sections?.aimem_memory === `<aimem_memory>\n${guidance}\n</aimem_memory>`));
+        assert.equal(systems.some(message => message.sections?.aimem_memory === `<aimem_memory>\n${guidance}\n</aimem_memory>`), arm !== "summary");
         const tool = systems.flatMap(message => message.toolsAdded ?? []).find(tool => tool.name === "aimem_context_read");
-        assert.ok(tool);
-        assert.equal(tool.parameters?.properties?.nearby?.type, arm === "nearby" ? "boolean" : undefined);
+        assert.equal(Boolean(tool), arm !== "summary");
+        assert.equal(tool?.parameters?.properties?.nearby?.type, ["nearby", "recall"].includes(arm) ? "boolean" : undefined);
       }
       const events = stdout.trim().split("\n").map(line => JSON.parse(line));
       const messages = events.filter(event => event.type === "message_end" && event.message.role === "assistant").map(event => event.message);
       const final = messages.at(-1);
       assert.equal(final?.stopReason, "stop");
       const invoked = events.filter(event => event.type === "tool_execution_start");
-      if (pinned) assert.equal(invoked.length, 0);
+      if (pinned || arm === "summary") assert.equal(invoked.length, 0);
       else assert.ok(invoked.every(event => ["aimem_context_search", "aimem_context_read"].includes(event.toolName)));
       const reads = invoked.filter(event => event.toolName === "aimem_context_read");
       const returned = events.filter(event => event.type === "tool_execution_end" && !event.isError)
         .flatMap(event => event.result?.content ?? []).map(block => block.text ?? "");
       if (preRead) returned.push(preRead);
       const text = final.content.filter(block => block.type === "text").map(block => block.text).join("\n");
+      const searches = invoked.filter(event => event.toolName === "aimem_context_search").map(event => event.args.query);
+      const input = messages.reduce((sum, message) => sum + message.usage.input + message.usage.cacheRead + message.usage.cacheWrite, 0);
+      if (drift) {
+        const seen = Object.fromEntries(["goal", "boundary", "proposal", "approval"].map(key => [key,
+          Boolean(task[key] && returned.some(result => result.includes(task[key])))]));
+        return { model: PI_RECALL_EVAL_MODEL, mode: "drift", arm, case: index + 1, answer: text, seen, searches,
+          reads: reads.length, input, ms: Date.now() - start };
+      }
       const answer = parseAnswer(text);
       const correct = Object.fromEntries(factKeys.map(key => [key, answer?.[key] === task[key]]));
       return { model: PI_RECALL_EVAL_MODEL, mode: pinned ? "pinned" : "end-to-end", arm, case: index + 1, complete: factKeys.every(key => correct[key]), correct, answer,
-        searches: invoked.filter(event => event.toolName === "aimem_context_search").map(event => event.args.query), reads: reads.length,
+        searches, reads: reads.length,
         nearbyReads: reads.filter(event => event.args.nearby === true).length,
         nearbyResponses: returned.filter(result => result.includes(marker)).length,
         decoySeen: Boolean(task.decoy && returned.some(result => result.includes(task.decoy))),
         decoyUsed: Boolean(task.decoy && text.includes(task.decoy)), toolOnlyLeak: returned.some(result => result.includes(toolOnly)) || text.includes(toolOnly),
-        input: messages.reduce((sum, message) => sum + message.usage.input + message.usage.cacheRead + message.usage.cacheWrite, 0),
+        input,
         ms: Date.now() - start };
     }
 
     for (const index of indexes) {
-      const ordered = index % 2 ? ["nearby", "plain"] : ["plain", "nearby"];
+      const ordered = index % 2 ? [...arms].reverse() : arms;
       const history = fixture(cases[index]);
       const outcomes = await Promise.allSettled(ordered.map(arm => evaluate(cases[index], index, arm, history)));
       for (const [i, outcome] of outcomes.entries()) {
         if (outcome.status === "fulfilled") console.log(JSON.stringify(outcome.value));
         else {
           // Do not echo model route diagnostics, which could contain credentials.
-          console.log(JSON.stringify({ model: PI_RECALL_EVAL_MODEL, arm: ordered[i], case: index + 1, error: true,
-            check: outcome.reason.code === "ERR_ASSERTION" ? "session, tool schema, or final stop" : "Pi process or output" }));
+          const reason = outcome.reason;
+          const check = reason.code === "ERR_ASSERTION" ? "session, tool schema, or final stop"
+            : reason.killed ? "Pi process killed or timed out" : "Pi process or output";
+          console.log(JSON.stringify({ model: PI_RECALL_EVAL_MODEL, arm: ordered[i], case: index + 1, error: true, check }));
           process.exitCode = 1;
         }
       }
