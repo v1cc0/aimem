@@ -35,6 +35,7 @@ The npm package installs only the Pi extension, not the `aimem` CLI. You need Gi
    - **From the root of this source checkout:** `pi install .`
 
    Restart Pi in a Git repository and run `/aimem status` to check the setup.
+   AiMem is on by default. Use `/aimem mode off` to pause its memory tools and `/aimem mode on` to restore them. [Pi commands and Git archive opt-in](docs/coding-agent-memory.md#pi-slash-commands-no-model-required).
 
 ## Quick start
 

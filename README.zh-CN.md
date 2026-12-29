@@ -35,6 +35,7 @@ npm 包只安装 Pi 扩展，不包含 `aimem` 命令行工具。需要 Git 和 
    - **从源码安装，在检出副本的根目录运行：** `pi install .`
 
    在一个 Git 仓库中重启 Pi，运行 `/aimem status` 检查安装。
+   AiMem 默认开启。用 `/aimem mode off` 暂停记忆工具，用 `/aimem mode on` 恢复。[Pi 命令与 Git 归档设置](docs/coding-agent-memory.md#pi-slash-commands-no-model-required)。
 
 ## 快速开始
 

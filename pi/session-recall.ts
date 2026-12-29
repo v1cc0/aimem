@@ -3,16 +3,36 @@ const MAX_EXCERPT = 180;
 const MAX_PAGE = 2400;
 const REF_PREFIX = "pi-session:";
 
-type SessionEntry = { id: string; type: string; message?: { role: string; content: string | { type: string; text?: string }[] } };
+type MessageContent = string | { type: string; text?: string }[];
+type ContextReplacement = { content: MessageContent } | null;
+type SessionEntry = {
+  id: string;
+  type: string;
+  message?: { role: string; content: MessageContent };
+  targetId?: string;
+  replacement?: ContextReplacement;
+};
 type RecallSession = { getSessionId(): string; getBranch(): SessionEntry[]; buildContextEntries(): SessionEntry[] };
 type HistoricalMessage = { id: string; role: "user" | "assistant"; text: string };
 
-function visibleText(entry: SessionEntry): HistoricalMessage | undefined {
+function latestContextEdits(branch: SessionEntry[]) {
+  const edits = new Map<string, ContextReplacement>();
+  // Pi projects only kept entries; recall must also honor edits that compaction dropped.
+  for (const entry of branch) {
+    if (entry.type === "context_edit" && typeof entry.targetId === "string") {
+      edits.set(entry.targetId, entry.replacement ?? null);
+    }
+  }
+  return edits;
+}
+
+function visibleText(entry: SessionEntry, edit: ContextReplacement | undefined): HistoricalMessage | undefined {
   if (entry.type !== "message" || (entry.message?.role !== "user" && entry.message?.role !== "assistant")) return;
-  const content = entry.message.content;
+  const content = edit === undefined ? entry.message.content : edit?.content;
+  if (typeof content !== "string" && !Array.isArray(content)) return;
   const text = typeof content === "string"
     ? content
-    : content.filter((part) => part.type === "text").map((part) => part.text ?? "").join("\n");
+    : content.filter((part) => part?.type === "text").map((part) => part.text ?? "").join("\n");
   // Pi wraps CLI file attachments in these blocks; their contents are not original conversation text.
   const visible = text.replace(/<file name="[^"]*">[\s\S]*?<\/file>\s*/g, "").trim();
   return visible ? { id: entry.id, role: entry.message.role, text: visible } : undefined;
@@ -20,8 +40,9 @@ function visibleText(entry: SessionEntry): HistoricalMessage | undefined {
 
 function compactedMessages(session: RecallSession, branch: SessionEntry[]): HistoricalMessage[] {
   const contextIds = new Set(session.buildContextEntries().map((entry) => entry.id));
+  const edits = latestContextEdits(branch);
   return branch.filter((entry) => !contextIds.has(entry.id)).flatMap((entry) => {
-    const message = visibleText(entry);
+    const message = visibleText(entry, edits.get(entry.id));
     return message ? [message] : [];
   });
 }
@@ -65,7 +86,7 @@ export function readSession(session: RecallSession, ref: string, offset = 0): st
   if (!entry) return "Session reference is stale or belongs to another branch.";
   if (!branch.some((item) => item.type === "compaction")) return "No compacted history is available in the active session branch.";
   if (session.buildContextEntries().some((item) => item.id === entryId)) return "Session reference is not compacted-away history.";
-  const message = visibleText(entry);
+  const message = visibleText(entry, latestContextEdits(branch).get(entryId));
   if (!message) return "Session reference has no visible user or assistant text.";
   const text = points(message.text);
   if (!Number.isSafeInteger(offset) || offset < 0) return "Offset must be a non-negative integer.";

@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+- **Breaking (`pi-aimem`):** `/aimem mode [on|off]` is now the extension switch, defaulting to `on`. Use `/aimem capture on` or `/aimem capture off` in place of the old `mode fastforward` and `mode selected` commands. Existing archive approvals and cursors are kept.
+- Compacted session recall respects active-branch context edits: omitted text stays out of search and read; replacement text supersedes the original. Pi's native compaction and raw session log are unchanged.
+
 ## [26.1228-1] - 2026-12-28
 
 First npm release of `pi-aimem` (`26.1228.1`). This release is for the Pi extension only.

@@ -35,6 +35,7 @@ npm パッケージに含まれるのは Pi 拡張機能だけです。`aimem` C
    - **ソースからインストールする場合は、チェックアウトのルートで：** `pi install .`
 
    Git リポジトリ内で Pi を再起動し、`/aimem status` で動作を確認します。
+   AiMem は既定で有効です。`/aimem mode off` で記憶ツールを停止し、`/aimem mode on` で再開します。[Pi コマンドと Git アーカイブの設定](docs/coding-agent-memory.md#pi-slash-commands-no-model-required)。
 
 ## クイックスタート
 

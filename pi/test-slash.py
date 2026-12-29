@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Exercise /aimem through Pi RPC without a model or live database."""
+"""Exercise /aimem through Pi RPC with isolated databases and a scripted model endpoint."""
 
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -50,9 +51,12 @@ def check(root: Path, pi: str, aimem: str) -> None:
         assert mcp("aimem_add_drawer", wing=wing, room="experience", content=f"Isolated regression card {i}",
                    source_file=str(repo.resolve()), added_by="aimem-pi")["added"] is True
 
-    def run(repo, commands, confirm=False, database=db, pick=None, attached=None, codes_db=None, profile=agent):
+    def run(repo, commands, confirm=False, database=db, pick=None, attached=None, codes_db=None, profile=agent,
+            model=None):
         args = [pi, "--offline", "--mode", "rpc", "--no-session", "--no-approve",
                 "--agent-dir", str(profile)]
+        if model:
+            args += ["--model", model]
         run_env = dict(env)
         if database is None:
             del run_env["AIMEM_DB_PATH"]
@@ -73,17 +77,21 @@ def check(root: Path, pi: str, aimem: str) -> None:
             messages = []
             try:
                 for i, command in enumerate(commands):
-                    proc.stdin.write(json.dumps({"id": str(i), "type": "prompt", "message": command}) + "\n")
+                    kind = "new_session" if command is None else "prompt"
+                    slash = command is not None and command.startswith("/")
+                    proc.stdin.write(json.dumps({"id": str(i), "type": kind, "message": command}) + "\n")
                     proc.stdin.flush()
                     notice = None
+                    settled = response = False
                     while True:
                         line = events.get(timeout=15)
                         assert line is not None, f"Pi exited before handling {command}"
                         event = json.loads(line)
-                        assert event["type"] != "agent_start", command
+                        if slash or command is None:
+                            assert event["type"] != "agent_start", command
                         if event.get("method") in {"confirm", "select", "editor", "input"}:
                             reply = {"type": "extension_ui_response", "id": event["id"]}
-                            if command == "/aimem mode fastforward":
+                            if command == "/aimem capture on":
                                 assert event["method"] == "confirm", event
                                 approved_db = codes_db or (home / ".aimem" / "aimem-codes.db" if database is None else database)
                                 assert str(approved_db) in event["message"] and str(repo) in event["message"], event
@@ -96,9 +104,18 @@ def check(root: Path, pi: str, aimem: str) -> None:
                         if event.get("method") == "notify":
                             notice = event
                         if event["type"] == "response" and event["id"] == str(i):
-                            assert event["success"] and event["data"]["disposition"] == "handled", event
-                            assert notice is not None, command
-                            messages.append((notice["notifyType"], notice["message"]))
+                            assert event["success"], event
+                            if slash:
+                                assert event["data"]["disposition"] == "handled" and notice is not None, event
+                                messages.append((notice["notifyType"], notice["message"]))
+                                break
+                            if command is None:
+                                assert not event["data"]["cancelled"], event
+                                break
+                            response = True
+                        if event["type"] == "agent_settled":
+                            settled = True
+                        if response and settled:
                             break
                 if attached is not None:
                     proc.stdin.write('{"id":"messages","type":"get_messages"}\n')
@@ -127,6 +144,7 @@ def check(root: Path, pi: str, aimem: str) -> None:
     ])
     ((_, after),) = run(linked, ["/aimem status"])
     assert before[0] == "info" and f"Database: {db}" in before[1], before
+    assert "AiMem mode: on" in before[1] and "Git archive: off" in before[1], before
     assert "Total records: 2" in before[1] and "Current project records: 1" in before[1], before
     uuid = next(line for line in before[1].splitlines() if line.startswith("Project UUID:"))
     assert uuid in after and "Current project records: 1" in after, after
@@ -134,27 +152,44 @@ def check(root: Path, pi: str, aimem: str) -> None:
     assert str(linked) in after and "synthetic-secret" not in after, after
     assert renamed[0] == remote[0] == relinked[0] == "info", (renamed, remote, relinked)
     assert rejected[0] == "error" and "No records were merged" in rejected[1], rejected
-    assert mode[0] == "warning" and "not available" in mode[1], mode
+    assert mode[0] == "warning" and "/aimem mode [on|off]" in mode[1], mode
     settings_path = agent / "aimem-projects.json"
     assert "synthetic-secret" not in settings_path.read_text()
 
     (original / "app.py").write_text("# Old baseline\n")
     baseline = commit("Existing baseline")
-    (cancelled, selected) = run(original, ["/aimem mode fastforward", "/aimem mode"])
-    assert "was not enabled" in cancelled[1] and "selected" in selected[1], (cancelled, selected)
-    (enabled, empty) = run(original, ["/aimem mode fastforward", "/aimem sync"], confirm=True)
+    (cancelled, selected) = run(original, ["/aimem capture on", "/aimem capture"])
+    assert "was not enabled" in cancelled[1] and "Git archive: off" in selected[1], (cancelled, selected)
+    (enabled, empty) = run(original, ["/aimem capture on", "/aimem sync"], confirm=True)
     assert baseline in enabled[1] and "0 new commit" in empty[1], (enabled, empty)
     assert mcp("aimem_status")["total_drawers"] == 2
 
     (original / "app.py").write_text("# Patch can explain the new behavior\n")
     (original / ".env").write_text("PRIVATE_VALUE=synthetic-sensitive-file\n")
     first = commit("Fastforward fixture: first change\n\nThe body explains the first change.")
+    # The global switch preserves the existing pre-switch approval and cursor.
+    # Seed the off marker via the command in an unapproved checkout before restarting in the approved one.
+    (legacy_on, legacy_off, off) = run(linked, ["/aimem mode fastforward", "/aimem mode selected", "/aimem mode off"])
+    assert legacy_on[0] == legacy_off[0] == "warning", (legacy_on, legacy_off)
+    assert "/aimem capture on" in legacy_on[1] and "/aimem capture off" in legacy_off[1], (legacy_on, legacy_off)
+    assert off == ("info", "AiMem mode: off"), off
+    before_off = settings_path.read_bytes()
+    assert json.loads(before_off)[str(original)]["capture"]["head"] == baseline
+    blocked = run(original, ["/aimem mode", "/aimem status", "/aimem inspect fixture", "/aimem sync",
+                             "/aimem capture off", "/aimem project set name Blocked"], database=root / "off.db")
+    assert blocked[:2] == [off, off], blocked
+    assert all(kind == "error" and "/aimem mode on" in text for kind, text in blocked[2:]), blocked
+    assert settings_path.read_bytes() == before_off and not (root / "off.db").exists()
+    assert mcp("aimem_status")["total_drawers"] == 2
+    on, status, resumed = run(original, ["/aimem mode on", "/aimem capture", "/aimem sync"])
+    assert on == ("info", "AiMem mode: on") and baseline in status[1], (on, status)
+    assert resumed == ("info", "AiMem: 1 new commit record(s)."), resumed
     (original / "picture.bin").write_bytes(b"\x00synthetic-binary-data")
     (original / "oversize.txt").write_text("sample text with many lines\n" * 4096)
     second = commit("Fastforward fixture: second change")
     ((kind, error),) = run(original, ["/aimem sync"], database=root / "other.db")
     assert kind == "error" and "not the one approved" in error, (kind, error)
-    assert mcp("aimem_status")["total_drawers"] == 2
+    assert mcp("aimem_status")["total_drawers"] == 3
     (synced, repeated) = run(original, ["/aimem sync", "/aimem sync"])
     assert synced == repeated == ("info", "AiMem: 0 new commit record(s)."), (synced, repeated)
     assert mcp("aimem_status")["total_drawers"] == 4
@@ -214,11 +249,11 @@ def check(root: Path, pi: str, aimem: str) -> None:
     git("reset", "--hard", baseline)
     (original / "app.py").write_text("# Rewritten history\n")
     commit("Rewritten commit must not be archived")
-    (paused, disabled) = run(original, ["/aimem sync", "/aimem mode selected"])
+    (paused, disabled) = run(original, ["/aimem sync", "/aimem capture off"])
     assert paused[0] == "error" and "first-parent history" in paused[1], paused
-    assert "selected" in disabled[1], disabled
+    assert "Git archive: off" in disabled[1], disabled
     (original / "app.py").write_text("# Another change after disabling capture\n")
-    commit("A new commit in selected mode")
+    commit("A new commit with Git archive off")
     ((kind, disabled),) = run(original, ["/aimem sync"])
     assert kind == "error" and "not enabled" in disabled, disabled
     assert mcp("aimem_status")["total_drawers"] == 5
@@ -265,7 +300,7 @@ def check(root: Path, pi: str, aimem: str) -> None:
     run(linked, ["/aimem inspect portable regression"], pick=select_portable, attached=scoped,
         codes_db=imported, profile=fresh_agent)
     assert len(scoped) == 1 and portable_card in scoped[0]["content"], scoped
-    ((enabled_kind, _),) = run(original, ["/aimem mode fastforward"], database=None, confirm=True)
+    ((enabled_kind, _),) = run(original, ["/aimem capture on"], database=None, confirm=True)
     assert enabled_kind == "info"
     (original / "app.py").write_text("# Portable patch fixture\n")
     sha = commit("Portable fastforward fixture")
@@ -280,6 +315,55 @@ def check(root: Path, pi: str, aimem: str) -> None:
     assert len(output["results"]) == 1 and f"Commit: {sha}" in output["results"][0]["content"], output
     assert mcp("aimem_status")["total_drawers"] == 5  # Legacy database remains separate.
 
+    requests = []
+
+    class ScriptedModel(BaseHTTPRequestHandler):
+        def do_POST(self):
+            requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            chunk = {"id": "mock", "object": "chat.completion.chunk", "model": "scripted", "created": 1,
+                     "choices": [{"index": 0, "delta": {"role": "assistant", "content": "OK"}, "finish_reason": "stop"}]}
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode())
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), ScriptedModel) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        (fresh_agent / "models.json").write_text(json.dumps({"providers": {"fixture": {
+            "baseUrl": f"http://127.0.0.1:{server.server_port}/v1", "api": "openai-completions", "apiKey": "fake-key",
+            "models": [{"id": "scripted"}],
+        }}}))
+        (fresh_agent / "mcp.json").write_text(json.dumps({"mcpServers": {"unrelated": {
+            "command": aimem, "args": ["--mcp", "--plain", "--db-path", str(root / "unrelated.db")],
+            "exposure": "hidden", "toolExposure": {"aimem_status": "direct"},
+        }}}))
+        no_work_db = root / "off-model.db"
+        on, off, restored, paused = run(linked, ["/aimem mode", "On turn", "/aimem mode off", "Off turn",
+                                               "/aimem mode on", "Restored turn", "/aimem mode off",
+                                               None, "New session off turn"],
+                                        profile=fresh_agent, model="fixture/scripted")
+        assert on == restored == ("info", "AiMem mode: on") and off == paused == ("info", "AiMem mode: off")
+        run(linked, ["Persisted off turn"], profile=fresh_agent, model="fixture/scripted", database=no_work_db)
+        server.shutdown()
+    assert not no_work_db.exists()
+    assert len(requests) == 5, len(requests)
+    aimem_tools = {"aimem_context_search", "aimem_context_read"} | {
+        f"mcp__aimem_local_coding_memory__aimem_{tool}" for tool in ("status", "search", "add_drawer")
+    }
+    for i, request in enumerate(requests):
+        tools = {tool["function"]["name"] for tool in request["tools"]}
+        assert {"read", "mcp__unrelated__aimem_status"} <= tools, tools
+        system = "\n".join(str(message["content"]) for message in request["messages"]
+                           if message["role"] in {"system", "developer"})
+        if i in (0, 2):
+            assert aimem_tools <= tools and "Use AiMem for a small project-scoped search" in system, (i, tools, system)
+        else:
+            assert not aimem_tools & tools and "Use AiMem for a small project-scoped search" not in system, (i, tools, system)
+            assert "Use aimem_context_search" not in system, (i, system)
+
 
 if __name__ == "__main__":
     pi = shutil.which("pi")
@@ -287,4 +371,4 @@ if __name__ == "__main__":
     assert pi and aimem, "Put pi and aimem on PATH first."
     with tempfile.TemporaryDirectory() as directory:
         check(Path(directory).resolve(), pi, aimem)
-    print("Pi RPC: project binding, no-model dispatch, fastforward, inspect, and portable Codes routing passed")
+    print("Pi RPC: mode loadout and persistence, project binding, fastforward, inspect, and portable Codes routing passed")
