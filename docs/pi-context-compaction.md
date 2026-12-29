@@ -92,7 +92,7 @@ B 相比 A 只多完整恢复了一例；B 和 C 总分相同，但并非同一�
 
 ### 第四轮：只补查一个关键缺口
 
-沿用现有默认提示 A 和第三轮「每次查一个词，未命中就换词」的 C；D 保留短查询，把重试句换成：
+第四轮脚本：`git show 4c07f44:pi/test-recall-model.mjs`。沿用现有默认提示 A 和第三轮「每次查一个词，未命中就换词」的 C；D 保留短查询，把重试句换成：
 
 > If a miss leaves a required decision or constraint unresolved, try one shorter term. Use at most one fallback search per task and do not retry for optional details.
 
@@ -115,6 +115,33 @@ B 相比 A 只多完整恢复了一例；B 和 C 总分相同，但并非同一�
 
 这条差异不是重试带来的：C 首查 `manifest`，得到写入约束和历史决策的两个引用；D 先查 `manifest.yaml` 只找到约束，再用原文没有的 `refresh the manifest` 和输出字段 `failed_reason` 查决策，均未命中。**限制重试能省成本，但不能帮模型挑对词。** 维持产品默认提示。下次优先单测工具参数里的一条例子：对决策按任务中的稳定主题词查询，不按 JSON 输出字段查；保留同类无记录对照。合成场景和单一模型的结果不代表实际使用。
 
+### 第五轮：只改工具的 `query` 参数说明
+
+两组使用相同的默认 system 提示、工具实现、排序与固定检查点。A 的查询说明仍是 `Literal keyword or phrase`，E 只在这条工具参数说明后追加：
+
+> For a past decision, search one stable topic word from the task (e.g. 'thumbnail'), not the whole request or a JSON output field name.
+
+沿用第四轮 14 例，再加 4 例以前未试过的措辞变化任务；共 4 例直接匹配、10 例措辞变化（其中 4 例新增）、4 例无决策记录。示例词 `thumbnail` 不在任何用例中。脚本同时检查持久会话中的 system 段未变、两组确实装载了各自的参数说明。除了最终回答，还按搜索结果中的条目引用统计**是否命中决策记录**；命中只说明拿到引用，不等于读到全文或答对。
+
+同样使用 Pi 1.12.0 和 `api-codex/gpt-6.2-sol`（low）。36 次运行均结束并通过两项装载检查，最终答案均为可解析 JSON。
+
+| 指标 | A：现有说明 | E：参数附主题词例子 |
+|---|---:|---:|
+| 有记录：命中决策记录 | 7/14 | 11/14 |
+| 有记录：同时找回约束和决策 | 7/14 | 11/14 |
+| 直接匹配 / 措辞变化的完整恢复 | 2/4 / 5/10 | 4/4 / 7/10 |
+| 仅新增四例：完整恢复 | 1/4 | 2/4 |
+| 无决策记录：找回约束且决策留空 | 3/4 | 4/4 |
+| 有记录场景：搜索 / 按引用读原文 | 42 / 5 | 41 / 17 |
+| 全部场景：搜索 / 按引用读原文 | 55 / 7 | 59 / 20 |
+| 模型响应总数（Pi `message_end`） | 74 | 97 |
+| 输入 tokens（含缓存读写） | 68,067 | 96,778 |
+| 单例耗时中位数（含启动） | 13.2 秒 | 16.1 秒 |
+
+有记录的场景里，E 新增 4 例完整恢复，A 已成功的 7 例没有倒退。例如 `rollup.csv` 用例，A 用整段 `rebuild the rollup` 没找到决策；E 查 `rollup` 命中 `rollup recomputation work`。E 仍有失误：`label sheets` 因单复数不同未命中，后来依旧查了 `failed_reason`。两组都没有编造无记录的决策或返回工具专属诊断 ID。
+
+**参数例子值得保留为候选，暂不改默认值。** 这是同一模型上的 18 对合成用例；有记录时搜索没有增加，但读原文更多，总输入 tokens 增加 **42%**，无记录时也多了 5 次搜索。下一步用更接近日常开发的盲测题和另一个模型复核，去掉固定 JSON 槽名线索，并检查只找回一项证据时是否值得追加读取。搜索匹配、排序和压缩不变。
+
 用[当前脚本](../pi/test-recall-model.mjs)复跑（产生费用，只发送合成内容；可选认证目录只供临时配置使用）：
 
 ```bash
@@ -124,4 +151,4 @@ PI_RECALL_EVAL_CREDENTIALS_DIR="$HOME/.pi/agent" \
 node pi/test-recall-model.mjs
 ```
 
-输出逐样本答案、命中及查询轮次、模型调用、输入及缓存读 tokens、耗时。
+输出逐样本答案、查询轮次、通用命中和决策记录命中、模型响应次数、输入及缓存读 tokens、耗时。
