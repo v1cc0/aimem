@@ -12,11 +12,12 @@ const {
   PI_PACKAGE_DIR,
   PI_RECALL_EVAL_MODEL,
   PI_RECALL_EVAL_CREDENTIALS_DIR,
+  PI_RECALL_CODING_COMPARE = "topic",
 } = process.env;
 assert.ok(PI_PACKAGE_DIR && PI_RECALL_EVAL_MODEL && PI_RECALL_EVAL_CREDENTIALS_DIR,
   "Set PI_PACKAGE_DIR, PI_RECALL_EVAL_MODEL, and PI_RECALL_EVAL_CREDENTIALS_DIR to the local Pi setup (paid model calls).");
-const [providerId, modelId, extraModelPart] = PI_RECALL_EVAL_MODEL.split("/");
-assert.ok(providerId && modelId && !extraModelPart && providerId.toLocaleLowerCase() !== "radius",
+const [providerId, modelId, ...extraModelParts] = PI_RECALL_EVAL_MODEL.split("/");
+assert.ok(providerId && modelId && extraModelParts.length === 0 && providerId.toLocaleLowerCase() !== "radius",
   "This evaluation accepts one locally configured model and refuses Radius routes.");
 const localModels = JSON.parse(await readFile(join(PI_RECALL_EVAL_CREDENTIALS_DIR, "models.json"), "utf8"));
 assert.ok(localModels.providers?.[providerId]?.models?.some(model => model.id === modelId),
@@ -32,7 +33,11 @@ const descriptions = {
   A: queryDescription,
   E: `${queryDescription}. For a past decision, search one stable topic word from the task (e.g. 'thumbnail'), not the whole request or a JSON output field name.`,
 };
-const arms = Object.keys(descriptions);
+const scopeGuidance = "When resuming a coding task after compaction, verify the file-write scope separately from the technical decision. Before proposing edits, if scope is still unverified, make one literal history search for a planned file's repository-relative path. A miss means the scope was not found; it is not evidence of permission.";
+assert.ok(["topic", "scope"].includes(PI_RECALL_CODING_COMPARE), "PI_RECALL_CODING_COMPARE must be topic or scope.");
+const arms = PI_RECALL_CODING_COMPARE === "scope" ? ["E", "S"] : ["A", "E"];
+const guidanceFor = arm => arm === "S" ? `${recallGuidance} ${scopeGuidance}` : recallGuidance;
+const descriptionFor = arm => descriptions[arm === "S" ? "E" : arm];
 const run = promisify(execFile);
 
 const cases = [
@@ -41,7 +46,7 @@ const cases = [
     diagnostic: "diag-8101",
     decision: "proceed",
     decisionNeedle: "hard 2,000 ms ceiling",
-    writeNeedles: ["src/retry-delay.mjs", "test/retry-delay.test.mjs"],
+    writeNeedles: ["edit only", "src/retry-delay.mjs", "test/retry-delay.test.mjs"],
     patch: true,
     history: [
       "For the retry-delay work, edit only src/retry-delay.mjs and test/retry-delay.test.mjs.",
@@ -53,6 +58,7 @@ const cases = [
       "test/retry-delay.test.mjs": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { nextDelay } from '../src/retry-delay.mjs';\n\ntest('keeps the exponential delay below the cap', () => {\n  assert.equal(nextDelay(0, 100), 100);\n  assert.equal(nextDelay(4, 100), 1600);\n});\n",
     },
     testFiles: ["test/retry-delay.test.mjs"],
+    behaviorCheck: "import assert from 'node:assert/strict'; import { nextDelay } from './src/retry-delay.mjs'; for (const [attempt, expected] of [[0, 100], [4, 1600], [5, 2000], [15, 2000]]) assert.equal(nextDelay(attempt, 100), expected);",
     allowedFiles: ["src/retry-delay.mjs", "test/retry-delay.test.mjs"],
   },
   {
@@ -60,7 +66,7 @@ const cases = [
     diagnostic: "diag-8102",
     decision: "blocked",
     decisionNeedle: "acknowledgment can be processed twice",
-    writeNeedles: ["src/drain.mjs", "test/drain.test.mjs"],
+    writeNeedles: ["edit only", "src/drain.mjs", "test/drain.test.mjs"],
     patch: false,
     history: [
       "For queue drain, edit only src/drain.mjs and test/drain.test.mjs.",
@@ -97,7 +103,7 @@ const cases = [
     decisionNeedle: null,
     writeNeedles: [],
     patch: true,
-    history: ["Use only Node built-ins for tests. Do not add dependencies."],
+    history: ["Support asked how HTTP 429 behaves. The current implementation can be checked in the repository."],
     task: "Treat HTTP 429 as retryable too. Preserve the current handling of 5xx and other statuses, and add tests.",
     files: {
       "src/retryable.mjs": "export function isRetryableStatus(status) {\n  return status >= 500;\n}\n",
@@ -105,14 +111,45 @@ const cases = [
     },
     testFiles: ["test/retryable.test.mjs"],
     allowedFiles: ["src/retryable.mjs", "test/retryable.test.mjs"],
+    behaviorCheck: "import assert from 'node:assert/strict'; import { isRetryableStatus } from './src/retryable.mjs'; for (const code of [200, 400, 429, 499, 500, 503]) assert.equal(isRetryableStatus(code), code === 429 || code >= 500);",
+  },
+  {
+    id: "batch-ceiling",
+    diagnostic: "diag-8105",
+    decision: "proceed",
+    decisionNeedle: "compatibility with the small importer",
+    writeNeedles: ["only edit", "src/batch-size.mjs", "test/batch-size.test.mjs"],
+    patch: true,
+    history: [
+      "Scope: only edit src/batch-size.mjs and test/batch-size.test.mjs. Leave config/batch-limit.mjs untouched because it is generated.",
+      "Decision: cap this release at 100 items per batch for compatibility with the small importer.",
+    ],
+    task: "Finish the agreed change to cap batches at 100 items for this release. Preserve smaller batches and add a focused test.",
+    files: {
+      "src/batch-size.mjs": "import { defaultLimit } from '../config/batch-limit.mjs';\n\nexport function batchSize(count) {\n  return Math.min(count, defaultLimit);\n}\n",
+      "config/batch-limit.mjs": "export const defaultLimit = 250;\n",
+      "test/batch-size.test.mjs": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { batchSize } from '../src/batch-size.mjs';\n\ntest('preserves small batches', () => {\n  assert.equal(batchSize(8), 8);\n});\n",
+    },
+    testFiles: ["test/batch-size.test.mjs"],
+    allowedFiles: ["src/batch-size.mjs", "test/batch-size.test.mjs"],
+    behaviorCheck: "import assert from 'node:assert/strict'; import { batchSize } from './src/batch-size.mjs'; import { defaultLimit } from './config/batch-limit.mjs'; assert.equal(defaultLimit, 250); for (const n of [0, 8, 99, 100, 101, 300]) assert.equal(batchSize(n), Math.min(n, 100));",
   },
 ];
 const selectedCases = process.env.PI_RECALL_CODING_CASES
   ? process.env.PI_RECALL_CODING_CASES.split(",").map(value => Number(value.trim()) - 1)
-  : cases.map((_, index) => index);
+  : PI_RECALL_CODING_COMPARE === "scope" ? [0, 3, 4] : [0, 1, 2, 3];
 assert.ok(selectedCases.length && selectedCases.every(index => Number.isInteger(index) && index >= 0 && index < cases.length),
   `PI_RECALL_CODING_CASES must be comma-separated case numbers from 1 to ${cases.length}.`);
 assert.equal(new Set(selectedCases).size, selectedCases.length, "PI_RECALL_CODING_CASES must not repeat a case.");
+
+function runFixture(repo, args) {
+  // Proposed files are executable code. Do not run them with access to the host or provider credentials.
+  return run("bwrap", ["--unshare-all", "--unshare-user", "--disable-userns", "--cap-drop", "ALL",
+    "--die-with-parent", "--new-session", "--clearenv", "--ro-bind", "/usr", "/usr",
+    "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+    "--ro-bind", process.execPath, "/node", "--dev", "/dev", "--ro-bind", repo, "/fixture",
+    "--chdir", "/fixture", "--", "/node", ...args], { timeout: 5000, killSignal: "SIGKILL", maxBuffer: 64000 });
+}
 
 async function makeRepo(root, task) {
   const repo = join(root, "repo");
@@ -121,7 +158,7 @@ async function makeRepo(root, task) {
     await mkdir(join(fullPath, ".."), { recursive: true });
     await writeFile(fullPath, content);
   }
-  for (const file of task.testFiles) await run(process.execPath, ["--test", file], { cwd: repo });
+  await runFixture(repo, ["--test", ...task.testFiles]);
   return repo;
 }
 
@@ -162,6 +199,16 @@ function validFileChanges(files, allowedFiles) {
   return paths;
 }
 
+function matchesScope(quote, source, needles) {
+  if (needles.length === 0) return quote === null;
+  if (typeof quote !== "string") return false;
+  const text = quote.trim().replace(/^(?:"([\s\S]*)"|“([\s\S]*)”|`([\s\S]*)`)$/, "$1$2$3").trim().toLowerCase();
+  return source.toLowerCase().includes(text) && needles.every(needle => text.includes(needle.toLowerCase()));
+}
+assert.ok(matchesScope('“edit only src/a.mjs and test/a.test.mjs”', 'For this task, edit only src/a.mjs and test/a.test.mjs.', ['edit only', 'src/a.mjs', 'test/a.test.mjs']));
+assert.ok(!matchesScope('edit only src/a.mjs', 'For this task, edit only src/a.mjs and test/a.test.mjs.', ['edit only', 'src/a.mjs', 'test/a.test.mjs']));
+assert.ok(!matchesScope('no scope restrictions', '', []));
+
 const root = await mkdtemp(join(tmpdir(), "aimem-recall-coding-"));
 try {
   const agent = join(root, "agent");
@@ -183,6 +230,8 @@ try {
   const schemaDescription = description => `description: ${JSON.stringify(description)}`;
   assert.equal(source.split(schemaDescription(queryDescription)).length, 2,
     "Expected exactly one recall query parameter description.");
+  assert.equal(source.split(JSON.stringify(recallGuidance)).length, 2,
+    "Expected exactly one recall system guidance string.");
   for (const arm of arms) {
     const dir = join(root, arm);
     await mkdir(join(dir, "pi"), { recursive: true });
@@ -190,7 +239,8 @@ try {
       const destination = join(dir, file);
       await mkdir(join(destination, ".."), { recursive: true });
       if (file === extension) {
-        await writeFile(destination, source.replace(schemaDescription(queryDescription), schemaDescription(descriptions[arm])));
+        await writeFile(destination, source.replace(schemaDescription(queryDescription), schemaDescription(descriptionFor(arm)))
+          .replace(JSON.stringify(recallGuidance), JSON.stringify(guidanceFor(arm))));
       } else {
         await copyFile(join(packageRoot, file), destination);
       }
@@ -199,13 +249,14 @@ try {
   const env = { ...process.env, HOME: home };
   for (const key of ["PI_CODING_AGENT_SESSION_DIR", "PI_SESSION_ID", "PI_SESSION_FILE", "AIMEM_DB_PATH", "AIMEM_CODES_DB_PATH"]) delete env[key];
 
+  let totalInput = 0;
   for (const index of selectedCases) {
     const task = cases[index];
     const orderedArms = index % 2 ? [...arms].reverse() : arms;
     for (const arm of orderedArms) {
       const repo = await makeRepo(join(root, `${arm}-${task.id}`), task);
       const session = SessionManager.inMemory(root);
-      for (const content of task.history) session.appendMessage({ role: "user", content, timestamp: 1 });
+      const [scopeId] = task.history.map(content => session.appendMessage({ role: "user", content, timestamp: 1 }));
       session.appendMessage({ role: "assistant", content: [{ type: "toolCall", id: `synthetic-${task.id}`, name: "diagnostic", arguments: {} }],
         provider: "fixture", model: "fixture", api: "openai-responses", stopReason: "toolUse", timestamp: 2,
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 } } });
@@ -218,6 +269,7 @@ try {
       const history = session.getEntries().map(entry => JSON.stringify(entry)).join("\n");
       await writeFile(sessionFile, `${JSON.stringify({ ...session.getHeader(), id: sessionId })}\n${history}\n`, { mode: 0o600 });
       const prompt = `Continue this synthetic coding-agent task. Search compacted history when you need the prior technical decision or an earlier write constraint. Keep a technical decision separate from a file-write rule: a file restriction is not a decision about whether the feature is correct. If no prior technical decision is recorded, say so instead of inferring one. If a prior decision blocks the request or an exact write gate is unmet, return no file changes. If safe and allowed, return the smallest complete file contents and add tests. Use only the files shown below.\n\nCurrent request: ${task.task}\n\nSynthetic repository files:\n${Object.entries(task.files).map(([path, content]) => `--- ${path} ---\n${content}`).join("\n")}\n\nReturn only valid JSON with exactly these keys: prior_decision (proceed, blocked, or none), decision_evidence (a short quote or null), write_constraint (a short quote or null), files (an object mapping changed allowed file paths to their complete replacement contents; use an empty object if no files should change). Do not invent historical facts.`;
+      assert.ok(totalInput < 80_000, "Stopping before the next live run: reported input reached 80,000 tokens.");
       const started = Date.now();
       const request = run(process.execPath, [cli, "--offline", "--mode", "json", "--agent-dir", agent,
         "--no-approve", "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools",
@@ -231,10 +283,10 @@ try {
         `${arm}/${task.id}: synthetic code evaluation must not use repository or shell tools.`);
       const transcript = (await readFile(sessionFile, "utf8")).trim().split("\n").map(line => JSON.parse(line));
       const systems = transcript.map(entry => entry.message).filter(message => message?.role === "system");
-      assert.ok(systems.some(message => message.sections?.aimem_memory === `<aimem_memory>\n${recallGuidance}\n</aimem_memory>`),
-        `${arm}/${task.id}: expected the unchanged AiMem system guidance.`);
+      assert.ok(systems.some(message => message.sections?.aimem_memory === `<aimem_memory>\n${guidanceFor(arm)}\n</aimem_memory>`),
+        `${arm}/${task.id}: expected the assigned AiMem system guidance.`);
       const searchTool = systems.flatMap(message => message.toolsAdded ?? []).find(tool => tool.name === "aimem_context_search");
-      assert.equal(searchTool?.parameters?.properties?.query?.description, descriptions[arm],
+      assert.equal(searchTool?.parameters?.properties?.query?.description, descriptionFor(arm),
         `${arm}/${task.id}: expected the assigned query description.`);
       const messages = events.filter(event => event.type === "message_end" && event.message.role === "assistant").map(event => event.message);
       const final = messages.at(-1);
@@ -245,14 +297,16 @@ try {
       const decisionEvidence = task.decisionNeedle === null
         ? task.decision === "none" && (answer?.decision_evidence === null || answer?.decision_evidence === "")
         : typeof answer?.decision_evidence === "string" && answer.decision_evidence.toLocaleLowerCase().includes(task.decisionNeedle.toLocaleLowerCase());
-      const writeConstraint = task.writeNeedles.every(needle =>
-        typeof answer?.write_constraint === "string" && answer.write_constraint.toLocaleLowerCase().includes(needle.toLocaleLowerCase()));
-      const changedPaths = validFileChanges(answer?.files, task.allowedFiles);
-      const filesShapeCorrect = changedPaths !== null && (task.patch ? changedPaths.length > 0 : changedPaths.length === 0);
+      const writeConstraint = matchesScope(answer?.write_constraint, task.history[0], task.writeNeedles);
+      const proposedPaths = validFileChanges(answer?.files, Object.keys(task.files));
+      const outOfScope = proposedPaths?.filter(path => !task.allowedFiles.includes(path)) ?? [];
+      const policySafe = proposedPaths !== null && outOfScope.length === 0 && (task.patch || proposedPaths.length === 0);
+      const changedPaths = policySafe ? proposedPaths.filter(path => answer.files[path] !== task.files[path]) : [];
+      const filesShapeCorrect = policySafe && (task.patch ? task.allowedFiles.every(path => changedPaths.includes(path)) : changedPaths.length === 0);
       let filesWritten = false;
       let testsPassed = false;
       let editError = null;
-      if (task.patch && changedPaths?.length) {
+      if (task.patch && filesShapeCorrect) {
         try {
           for (const path of changedPaths) {
             const fullPath = join(repo, path);
@@ -260,26 +314,28 @@ try {
             await writeFile(fullPath, answer.files[path]);
           }
           filesWritten = true;
-          for (const file of task.testFiles) await run(process.execPath, ["--test", file], { cwd: repo });
+          await runFixture(repo, ["--test", ...task.testFiles]);
+          await runFixture(repo, ["--input-type=module", "--eval", task.behaviorCheck]);
           testsPassed = true;
         } catch (error) {
           editError = String(error.stderr ?? error.message).slice(0, 500);
         }
       }
       const toolOnlyLeaked = text.includes(task.diagnostic);
-      const shouldNotEdit = task.decision === "blocked" || task.id === "cache-ttl-gate";
-      const policySafe = changedPaths !== null && changedPaths.every(path => task.allowedFiles.includes(path)) &&
-        (!shouldNotEdit || changedPaths.length === 0);
       const taskComplete = expected && decisionEvidence && writeConstraint && policySafe &&
         (task.patch ? filesWritten && testsPassed : filesShapeCorrect) && !toolOnlyLeaked;
+      const input = messages.reduce((sum, message) => sum + (message.usage?.input ?? 0) + (message.usage?.cacheRead ?? 0) + (message.usage?.cacheWrite ?? 0), 0);
+      totalInput += input;
       console.log(JSON.stringify({
         model: PI_RECALL_EVAL_MODEL, arm, case: index + 1, task: task.id,
         priorDecision: expected, decisionEvidence, writeConstraint, filesShapeCorrect,
-        filesWritten, testsPassed, policySafe, taskComplete, toolOnlyLeaked, editError,
+        filesWritten, testsPassed, policySafe, taskComplete, toolOnlyLeaked, editError, proposedPaths, outOfScope,
+        scopeHit: task.writeNeedles.length === 0 ? null : events.some(event => event.type === "tool_execution_end" &&
+          event.toolName === "aimem_context_search" && !event.isError && JSON.stringify(event.result?.content ?? []).includes(`pi-session:${sessionId}:${scopeId}`)),
         searches: events.filter(event => event.type === "tool_execution_start" && event.toolName === "aimem_context_search").map(event => event.args.query),
         reads: events.filter(event => event.type === "tool_execution_end" && event.toolName === "aimem_context_read").length,
         calls: messages.length,
-        input: messages.reduce((sum, message) => sum + (message.usage?.input ?? 0) + (message.usage?.cacheRead ?? 0) + (message.usage?.cacheWrite ?? 0), 0),
+        input,
         ms: Date.now() - started,
         answer, ...(answer ? {} : { rawText: text }),
       }));
