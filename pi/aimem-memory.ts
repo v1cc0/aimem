@@ -325,15 +325,16 @@ export default async function aimemMemory(pi: ExtensionAPI) {
       name: CONTEXT_READ,
       exposure,
       label: "Read session history",
-      description: "Read a bounded verbatim page from compacted user or assistant text in the active session branch using a search reference.",
+      description: "Read a bounded verbatim page from compacted user or assistant text in the active session branch using a recall reference.",
       parameters: Type.Object({
-        ref: Type.String({ description: "Reference returned by aimem_context_search" }),
+        ref: Type.String({ description: "Reference returned by a session history search or read" }),
         offset: Type.Optional(Type.Integer({ minimum: 0 })),
+        nearby: Type.Optional(Type.Boolean({ description: "On the first page, include at most one short excerpt on either side of the hit, for separate reasons or constraints. Excerpts may be unrelated." })),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
-      async execute(_id, { ref, offset }, _signal, _update, ctx) {
+      async execute(_id, { ref, offset, nearby }, _signal, _update, ctx) {
         if (!enabled) throw new Error(MODE_OFF);
-        return { content: [{ type: "text", text: readSession(ctx.sessionManager, ref, offset) }], details: {} };
+        return { content: [{ type: "text", text: readSession(ctx.sessionManager, ref, offset, nearby) }], details: {} };
       },
     });
   }
