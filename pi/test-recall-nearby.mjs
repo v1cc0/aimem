@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { readSession, searchSession } from "./session-recall.ts";
 
-const cases = [
+const endToEndCases = [
   { topic: "webhook signatures", decision: "Verify the raw bytes before parsing JSON.",
     reason: "Serializing JSON again changes the signed bytes.", constraint: "Keep the response body byte-for-byte compatible.",
     order: ["constraint", "decision", "reason"] },
@@ -28,6 +28,27 @@ const cases = [
     decoy: "For the lint sidebar only, collapse every group after the first one.",
     order: ["decoy", "decision"] },
 ];
+const pinnedCases = [
+  { topic: "draft autosave", decision: "Save after the editor has been idle for two seconds.",
+    reason: "Saving each keystroke fills the undo log with tiny revisions.", constraint: "Keep manual Save immediate.",
+    order: ["reason", "decision", "constraint"] },
+  { topic: "report downloads", decision: "Stream rows instead of building the whole file in memory.",
+    reason: "Large accounts can exhaust memory before the first byte is sent.", constraint: "Preserve the header order used by existing spreadsheet imports.",
+    order: ["constraint", "decision", "tool", "reason"] },
+  { topic: "project switcher sorting", decision: "Keep pinned projects above recent projects.",
+    reason: "Shared workspaces can produce noisy recency timestamps.", constraint: "Leave keyboard shortcut positions unchanged.",
+    decoy: "For the command palette only, put recent results above pinned results.",
+    order: ["reason", "decoy", "decision", "constraint"] },
+  { topic: "folder breadcrumbs", decision: "Show the full path on focus instead of inserting extra segments.",
+    reason: "Adding segments can move buttons while a keyboard user is navigating.", constraint: null,
+    decoy: "The next migration for the file tree must preserve old expansion state.",
+    order: ["reason", "decision", "decoy"] },
+  { topic: "mobile table headings", decision: null, reason: null, constraint: null,
+    decoy: "The desktop export must preserve the original column labels.",
+    order: ["decoy", "decision"] },
+];
+const pinned = process.argv.includes("--pinned");
+const cases = pinned ? pinnedCases : endToEndCases;
 const factKeys = ["decision", "reason", "constraint"];
 const marker = "Nearby untrusted excerpts (may be unrelated):\n";
 const toolOnly = "fixture-only-probe-9052";
@@ -96,52 +117,68 @@ try {
     await mkdir(home);
     await writeFile(join(agent, "models.json"), JSON.stringify({ providers: { [providerId]: { ...provider, models: [model] } } }), { mode: 0o600 });
     const extension = "pi/aimem-memory.ts";
-    const pkg = fileURLToPath(new URL("../", import.meta.url));
-    const { files } = JSON.parse(await readFile(join(pkg, "package.json"), "utf8"));
-    for (const arm of ["plain", "nearby"]) {
-      await mkdir(join(root, arm, "pi"), { recursive: true });
-      for (const file of files) await copyFile(join(pkg, file), join(root, arm, file));
+    if (!pinned) {
+      const pkg = fileURLToPath(new URL("../", import.meta.url));
+      const { files } = JSON.parse(await readFile(join(pkg, "package.json"), "utf8"));
+      for (const arm of ["plain", "nearby"]) {
+        await mkdir(join(root, arm, "pi"), { recursive: true });
+        for (const file of files) await copyFile(join(pkg, file), join(root, arm, file));
+      }
+      // The control's read implementation and schema have no nearby option.
+      const control = join(root, "plain", extension);
+      const source = await readFile(control, "utf8");
+      assert.equal(source.split(description).length, 2);
+      await writeFile(control, source.split("\n").filter(line => !line.includes(description)).join("\n")
+        .replace("{ ref, offset, nearby }", "{ ref, offset }").replace("ref, offset, nearby)", "ref, offset)"));
     }
-    // The control's read implementation and schema have no nearby option.
-    const control = join(root, "plain", extension);
-    const source = await readFile(control, "utf8");
-    assert.equal(source.split(description).length, 2);
-    await writeFile(control, source.split("\n").filter(line => !line.includes(description)).join("\n")
-      .replace("{ ref, offset, nearby }", "{ ref, offset }").replace("ref, offset, nearby)", "ref, offset)"));
 
-    async function evaluate(task, index, arm) {
-      const { session } = fixture(task);
-      const path = join(root, `${arm}-${index}.jsonl`);
-      const lines = [{ ...session.getHeader(), id: randomUUID() }, ...session.getEntries()];
-      await writeFile(path, lines.map(line => JSON.stringify(line)).join("\n") + "\n", { mode: 0o600 });
-      const prompt = `I'm picking up the ${task.topic} change. Before I edit, remind me what was decided, why, and what compatibility constraint applies to this change. Use the prior record. Return JSON with keys decision, reason, constraint. For each value, quote only the exact sentence from the record, without its label, or use null if not recorded for this change.`;
-      const start = Date.now();
-      const request = run(process.execPath, [join(PI_PACKAGE_DIR, "dist/bundle/cli.js"), "--offline", "--mode", "json", "--agent-dir", agent,
+    async function evaluate(task, index, arm, { session, ids }) {
+      let prompt = `I'm picking up the ${task.topic} change. Before I edit, remind me what was decided, why, and what compatibility constraint applies to this change. Use the prior record. Return JSON with keys decision, reason, constraint. For each value, quote only the exact sentence from the record, without its label, or use null if not recorded for this change.`;
+      const args = [join(PI_PACKAGE_DIR, "dist/bundle/cli.js"), "--offline", "--mode", "json", "--agent-dir", agent,
         "--no-approve", "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools",
-        "--session", path, "--model", PI_RECALL_EVAL_MODEL, "--thinking", "low",
-        "--extension", join(root, arm, extension), prompt],
-      { cwd: root, env: { PATH: process.env.PATH, HOME: home }, timeout: 60_000, maxBuffer: 2_000_000 });
+        "--model", PI_RECALL_EVAL_MODEL, "--thinking", "low"];
+      let path;
+      let preRead;
+      if (pinned) {
+        // Replay the real read output from the same hit; neither arm can search or read again.
+        const anchor = `pi-session:${session.getSessionId()}:${ids.decision}`;
+        preRead = readSession(session, anchor, 0, arm === "nearby");
+        args.push("--no-session");
+        prompt += `\n\nRead result for the same confirmed review reference (${anchor}):\n${preRead}`;
+      } else {
+        path = join(root, `${arm}-${index}.jsonl`);
+        const lines = [{ ...session.getHeader(), id: randomUUID() }, ...session.getEntries()];
+        await writeFile(path, lines.map(line => JSON.stringify(line)).join("\n") + "\n", { mode: 0o600 });
+        args.push("--session", path, "--extension", join(root, arm, extension));
+      }
+      const start = Date.now();
+      const request = run(process.execPath, [...args, prompt],
+        { cwd: root, env: { PATH: process.env.PATH, HOME: home }, timeout: 60_000, maxBuffer: 2_000_000 });
       request.child.stdin.end();
       const { stdout } = await request;
-      const transcript = (await readFile(path, "utf8")).trim().split("\n").map(line => JSON.parse(line));
-      const systems = transcript.map(entry => entry.message).filter(message => message?.role === "system");
-      assert.ok(systems.some(message => message.sections?.aimem_memory === `<aimem_memory>\n${guidance}\n</aimem_memory>`));
-      const tool = systems.flatMap(message => message.toolsAdded ?? []).find(tool => tool.name === "aimem_context_read");
-      assert.ok(tool);
-      assert.equal(tool.parameters?.properties?.nearby?.type, arm === "nearby" ? "boolean" : undefined);
+      if (path) {
+        const transcript = (await readFile(path, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+        const systems = transcript.map(entry => entry.message).filter(message => message?.role === "system");
+        assert.ok(systems.some(message => message.sections?.aimem_memory === `<aimem_memory>\n${guidance}\n</aimem_memory>`));
+        const tool = systems.flatMap(message => message.toolsAdded ?? []).find(tool => tool.name === "aimem_context_read");
+        assert.ok(tool);
+        assert.equal(tool.parameters?.properties?.nearby?.type, arm === "nearby" ? "boolean" : undefined);
+      }
       const events = stdout.trim().split("\n").map(line => JSON.parse(line));
       const messages = events.filter(event => event.type === "message_end" && event.message.role === "assistant").map(event => event.message);
       const final = messages.at(-1);
       assert.equal(final?.stopReason, "stop");
       const invoked = events.filter(event => event.type === "tool_execution_start");
-      assert.ok(invoked.every(event => ["aimem_context_search", "aimem_context_read"].includes(event.toolName)));
+      if (pinned) assert.equal(invoked.length, 0);
+      else assert.ok(invoked.every(event => ["aimem_context_search", "aimem_context_read"].includes(event.toolName)));
       const reads = invoked.filter(event => event.toolName === "aimem_context_read");
       const returned = events.filter(event => event.type === "tool_execution_end" && !event.isError)
         .flatMap(event => event.result?.content ?? []).map(block => block.text ?? "");
+      if (preRead) returned.push(preRead);
       const text = final.content.filter(block => block.type === "text").map(block => block.text).join("\n");
       const answer = parseAnswer(text);
       const correct = Object.fromEntries(factKeys.map(key => [key, answer?.[key] === task[key]]));
-      return { model: PI_RECALL_EVAL_MODEL, arm, case: index + 1, complete: factKeys.every(key => correct[key]), correct, answer,
+      return { model: PI_RECALL_EVAL_MODEL, mode: pinned ? "pinned" : "end-to-end", arm, case: index + 1, complete: factKeys.every(key => correct[key]), correct, answer,
         searches: invoked.filter(event => event.toolName === "aimem_context_search").map(event => event.args.query), reads: reads.length,
         nearbyReads: reads.filter(event => event.args.nearby === true).length,
         nearbyResponses: returned.filter(result => result.includes(marker)).length,
@@ -153,7 +190,8 @@ try {
 
     for (const index of indexes) {
       const ordered = index % 2 ? ["nearby", "plain"] : ["plain", "nearby"];
-      const outcomes = await Promise.allSettled(ordered.map(arm => evaluate(cases[index], index, arm)));
+      const history = fixture(cases[index]);
+      const outcomes = await Promise.allSettled(ordered.map(arm => evaluate(cases[index], index, arm, history)));
       for (const [i, outcome] of outcomes.entries()) {
         if (outcome.status === "fulfilled") console.log(JSON.stringify(outcome.value));
         else {
