@@ -141,6 +141,8 @@ Merge and split accept only marked, text-only Codes databases. They preserve Dra
 
 ## Next steps after daily use
 
+For a scoped, read-only tool-evidence pilot, see [EXO runtime logging and AiMem](exo-runtime-memory.md).
+
 1. Use the extension on real tasks and note useful hits, irrelevant hits, missed memories, and save prompts that interrupt work. Do not add automatic history ingestion yet.
 2. Improve the exact lookup contract: retrieve by Drawer ID within a project scope and carry source freshness or version information into the result.
 3. Fix server-side project filtering before candidate limits, then measure cross-project false hits and same-project recall with a larger coding corpus.
