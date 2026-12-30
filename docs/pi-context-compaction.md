@@ -278,18 +278,9 @@ Grok 完成 6 次，报告输入 47,526 tokens；Sol 完成 5 次，报告输入
 
 在临时工作目录里用脚本模型运行真实的 Pi 1.12.0 CLI。白名单上的实现文件与测试文件成功修改；受保护配置保持原样。测试还覆盖相对路径中的 `..`、绝对路径、文件和目录符号链接、硬链接、Pi 的备用文件拼写、创建不存在的文件，及经 Bash 改配置的请求。白名单，即使列出了链接或不存在的文件，也不会放行这些路径。测试离线运行，不读取会话、项目数据库或模型凭据。
 
-[原型](../pi/write-scope-prototype.ts)仅供显式加载，不随 npm 包发布。它适用于 Linux，且只支持现有的普通文件；运行进程的工作目录就是工作区根。用专用 Pi 运行环境，只加载受信扩展，提供白名单和需要的工具，例如从工作区根运行：
+该 Linux 原型只检查 Pi 的模型工具调用，不是操作系统沙箱。它不隔离其他进程、用户直接执行的命令或不受信任的扩展，也未验证其他进程同时替换工作区路径的情况。生产 AiMem 提示、历史检索和 Pi 压缩都没改。
 
-```bash
-pi --no-extensions --no-mcp --no-context-files --no-skills --tools read,edit,write \
-  -e /path/to/aimem/pi/write-scope-prototype.ts \
-  --aimem-write-scope '["src/job.mjs","test/job.test.mjs"]' \
-  -p 'Update the job and its focused test.'
-```
-
-这个拦截器只覆盖 Pi 的模型工具调用，不是操作系统沙箱。不要用它隔离其他进程、用户直接执行的命令或不受信任的扩展；它也没有验证与外部进程同时替换工作区路径的情况。生产 AiMem 提示、历史检索和 Pi 压缩都没改。
-
-离线复跑：`PI_PACKAGE_DIR=/path/to/installed/pi-coding-agent node pi/test-write-scope.mjs`。
+原型和离线测试已从当前版本移除，未纳入 AiMem 发布包。实验代码、测试和复跑步骤保留在 Git 提交 `876a82f`。
 
 ### 第十二轮：邻近摘录能否补齐交接证据？
 
