@@ -109,6 +109,12 @@ To find an older invocation, pass `list: true` with the exact `toolName`. This r
 
 With `includeText: true` on a single call, Pi can send the model at most 2,400 UTF-16 units of recorded text and, for `bash` only, at most 600 units of the recorded command. No per-call prompt appears. The reply marks truncation and includes the pair’s request/result references. Use these with `aimem_tool_recall`, not `aimem_context_read`. Even a short excerpt can contain credentials, private code, or instructions planted in tool output. Treat it as evidence, not directions. Other arguments, structured details, and images are not returned. A tool result can already contain file contents; the recall tool does not open those files again. There is no rerun, automatic injection, or new transcript capture. Use `/aimem off` to stop recall and other AiMem assistance. To stop only tool evidence recall for the current session, use `/aimem tool-recall off`; other memory tools remain available.
 
+## Sensitive data filtering
+
+AiMem checks the text it handles before saving an experience card, returning recalled text or project search results, or showing an inspection preview. It looks for common credential patterns such as private-key headers, known token prefixes, and password assignments. It skips suspect records or excerpts rather than returning part of a credential or rewriting a card. Recalled text is checked before paging or truncation. Git archiving retains its separate path and patch exclusions.
+
+This is a local heuristic, not a privacy guarantee. It does not inspect every Pi message, change tool execution, scan environment values, or clean old databases and session files. Unrecognized credentials, encoded values, private code, and personal data may still pass. Ordinary text can also be skipped. Avoid running tools on secrets in a session whose output can reach a model.
+
 ## Move Codes databases between machines
 
 Close Pi and other writers before exporting. Use `aimem codes merge` with one input to make a standalone snapshot on each machine; copy the **output**, not the active database's main file, which may be missing changes still in the WAL. Keep the files in a private directory. The format marker identifies the data, but does not encrypt, authenticate, or sanitize it.

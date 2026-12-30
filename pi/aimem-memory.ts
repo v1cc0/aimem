@@ -8,6 +8,7 @@ import { Type } from "@earendil-works/pi-ai";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { captureCommits, isCapture, startCapture, type Capture } from "./fastforward.ts";
 import { inspect } from "./inspect.ts";
+import { isSafeMemoryText } from "./sensitive-text.ts";
 import { readSession, recallToolEvidence, searchSession } from "./session-recall.ts";
 
 type ProjectLink = { name: string; remote: string; localPath: string; capture?: Capture; portableId?: string };
@@ -290,6 +291,17 @@ function textPayload(content: Array<{ type: string; text?: string }>): Record<st
   }
 }
 
+function projectDrawer(value: unknown, scope: ProjectScope) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const { id, wing, room, content, source_file, added_by, filed_at } = value as Record<string, unknown>;
+  if (wing !== scope.wing || room !== ROOM || source_file !== scope.source ||
+      typeof id !== "string" || typeof content !== "string" || !isSafeMemoryText(content) ||
+      !isSafeMemoryText(id) || !isSafeMemoryText(scope.source)) return;
+  return { id, wing, room, content: content.slice(0, MAX_CARD_LENGTH), source_file,
+    added_by: typeof added_by === "string" && isSafeMemoryText(added_by) ? added_by : undefined,
+    filed_at: typeof filed_at === "string" && isSafeMemoryText(filed_at) ? filed_at : undefined };
+}
+
 export default async function aimemMemory(pi: ExtensionAPI) {
   const agentDir = getAgentDir();
   const settingsPath = join(agentDir, "aimem-projects.json");
@@ -345,7 +357,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
       name: CONTEXT_READ,
       exposure,
       label: "Read session history",
-      description: "Read a bounded verbatim page from compacted user or assistant text in the active session branch using a recall reference.",
+      description: "Read a bounded filtered page from compacted user or assistant text in the active session branch using a recall reference.",
       parameters: Type.Object({
         ref: Type.String({ description: "Reference returned by a session history search or read" }),
         offset: Type.Optional(Type.Integer({ minimum: 0 })),
@@ -702,6 +714,9 @@ export default async function aimemMemory(pi: ExtensionAPI) {
       if (typeof input.query !== "string" || !input.query.trim()) {
         return { block: true, reason: "Provide a short, non-empty memory search query." };
       }
+      if (!isSafeMemoryText(input.query)) {
+        return { block: true, reason: "Use non-sensitive keywords for memory search." };
+      }
       input.wing = scope.wing;
       input.room = ROOM;
       input.limit = MAX_RESULTS;
@@ -726,6 +741,10 @@ export default async function aimemMemory(pi: ExtensionAPI) {
           block: true,
           reason: `Memory content must contain 1 to ${MAX_CARD_LENGTH} characters.`,
         };
+      }
+
+      if (!isSafeMemoryText(content) || !isSafeMemoryText(scope.source)) {
+        return { block: true, reason: "AiMem did not save this card: possible sensitive data or unsafe text." };
       }
 
       const confirmed = await ctx.ui.confirm(
@@ -771,35 +790,18 @@ export default async function aimemMemory(pi: ExtensionAPI) {
     if (!payload) {
       return {
         content: [{ type: "text", text: "AiMem returned an unreadable response. No memory was accepted." }],
+        details: {},
         isError: true,
       };
     }
 
     if (event.toolName === `${PREFIX}aimem_search`) {
       const results = Array.isArray(payload.results) ? payload.results : [];
-      payload.results = results
-        .filter(
-          (drawer): drawer is Record<string, unknown> =>
-            !!drawer &&
-            typeof drawer === "object" &&
-            drawer.wing === scope.wing &&
-            drawer.room === ROOM &&
-            drawer.source_file === scope.source,
-        )
-        .slice(0, MAX_RESULTS)
-        .map((drawer) => ({
-          id: drawer.id,
-          wing: drawer.wing,
-          room: drawer.room,
-          content:
-            typeof drawer.content === "string"
-              ? drawer.content.slice(0, MAX_CARD_LENGTH)
-              : "",
-          source_file: drawer.source_file,
-          added_by: drawer.added_by,
-          filed_at: drawer.filed_at,
-        }));
-      return { content: [{ type: "text", text: JSON.stringify(payload) }] };
+      const safeResults = results.slice(0, MAX_RESULTS).flatMap((drawer) => {
+        const result = projectDrawer(drawer, scope);
+        return result ? [result] : [];
+      });
+      return { content: [{ type: "text", text: JSON.stringify({ results: safeResults }) }], details: {} };
     }
 
     if (payload.duplicate === true) {
@@ -814,32 +816,14 @@ export default async function aimemMemory(pi: ExtensionAPI) {
             }),
           },
         ],
+        details: {},
       };
     }
 
-    const drawer = payload.drawer;
-    if (
-      payload.added !== true ||
-      !drawer ||
-      typeof drawer !== "object" ||
-      (drawer as Record<string, unknown>).wing !== scope.wing ||
-      (drawer as Record<string, unknown>).room !== ROOM ||
-      (drawer as Record<string, unknown>).source_file !== scope.source ||
-      (drawer as Record<string, unknown>).added_by !== "aimem-pi"
-    ) {
-      return {
-        content: [{ type: "text", text: "AiMem did not confirm a save in this repository's scope." }],
-        isError: true,
-      };
+    const drawer = projectDrawer(payload.drawer, scope);
+    if (payload.added !== true || !drawer || drawer.added_by !== "aimem-pi") {
+      return withheld("AiMem did not return a safe save confirmation in this repository's scope.");
     }
-
-    return {
-      content: [
-        {
-          type: "text",
-          text: JSON.stringify({ added: true, drawer }),
-        },
-      ],
-    };
+    return { content: [{ type: "text", text: JSON.stringify({ added: true, drawer }) }], details: {} };
   });
 }

@@ -1,6 +1,10 @@
+import { isSafeMemoryText, isSensitivePath, sensitiveTextLimit } from "./sensitive-text.ts";
+
 const MAX_RESULTS = 5;
 const MAX_EXCERPT = 180;
 const MAX_PAGE = 2400;
+const MAX_COMMAND = 600;
+const TEXT_OMITTED = "[Text omitted: possible sensitive data or unsafe input]";
 const NEARBY_WINDOW = 8;
 const REF_PREFIX = "pi-session:";
 
@@ -17,7 +21,7 @@ type SessionEntry = {
   firstKeptEntryId?: string;
 };
 type RecallSession = { getSessionId(): string; getBranch(): SessionEntry[]; buildContextEntries(): SessionEntry[] };
-type HistoricalMessage = { id: string; role: "user" | "assistant"; text: string };
+type HistoricalMessage = { id: string; role: "user" | "assistant"; text: string | null };
 
 function latestContextEdits(branch: SessionEntry[]) {
   const edits = new Map<string, ContextReplacement>();
@@ -34,21 +38,41 @@ function visibleText(entry: SessionEntry, edit: ContextReplacement | undefined):
   if (entry.type !== "message" || (entry.message?.role !== "user" && entry.message?.role !== "assistant")) return;
   const content = edit === undefined ? entry.message.content : edit?.content;
   if (typeof content !== "string" && !Array.isArray(content)) return;
-  const text = typeof content === "string"
-    ? content
-    : content.filter((part) => part?.type === "text").map((part) => part.text ?? "").join("\n");
   // Pi wraps CLI file attachments in these blocks; their contents are not original conversation text.
-  const visible = text.replace(/<file name="[^"]*">[\s\S]*?<\/file>\s*/g, "").trim();
-  return visible ? { id: entry.id, role: entry.message.role, text: visible } : undefined;
+  const text = recordedText(content, (value) => value.replace(/<file name="[^"]*">[\s\S]*?<\/file>\s*/g, "").trim());
+  return text === "" ? undefined : { id: entry.id, role: entry.message.role, text };
 }
 
-function compactedMessages(session: RecallSession, branch: SessionEntry[]): HistoricalMessage[] {
+function recordedText(content: MessageContent, project = (text: string) => text): string | null {
+  let joined: string;
+  if (typeof content === "string") {
+    if (content.length > sensitiveTextLimit) return null;
+    joined = content;
+  } else {
+    const parts: string[] = [];
+    let length = 0;
+    for (const part of content) {
+      if (part?.type !== "text" || typeof part.text !== "string" || !part.text) continue;
+      length += part.text.length + (parts.length ? 1 : 0);
+      if (length > sensitiveTextLimit) return null;
+      parts.push(part.text);
+    }
+    // The inserted newlines must not hide a marker split across text blocks.
+    if (parts.length > 1 && !isSafeMemoryText(project(parts.join("")))) return null;
+    joined = parts.join("\n");
+  }
+  const text = project(joined);
+  return isSafeMemoryText(text) ? text : null;
+}
+
+function* compactedMessages(session: RecallSession, branch: SessionEntry[]) {
   const contextIds = new Set(session.buildContextEntries().map((entry) => entry.id));
   const edits = latestContextEdits(branch);
-  return branch.filter((entry) => !contextIds.has(entry.id)).flatMap((entry) => {
+  for (const entry of branch) {
+    if (contextIds.has(entry.id)) continue;
     const message = visibleText(entry, edits.get(entry.id));
-    return message ? [message] : [];
-  });
+    if (message?.text) yield { ...message, text: message.text };
+  }
 }
 
 function points(text: string): string[] {
@@ -58,6 +82,7 @@ function points(text: string): string[] {
 export function searchSession(session: RecallSession, query: string): string {
   const needle = query.trim();
   if (!needle) return "Provide a non-empty literal search query.";
+  if (needle.length > MAX_EXCERPT || !isSafeMemoryText(needle)) return "No matching compacted history in the active session branch.";
   const branch = session.getBranch();
   if (!branch.some((entry) => entry.type === "compaction")) {
     return "No compacted history is available in the active session branch.";
@@ -94,6 +119,7 @@ export function readSession(session: RecallSession, ref: string, offset = 0, nea
   const edits = latestContextEdits(branch);
   const message = visibleText(branch[index], edits.get(entryId));
   if (!message) return "Session reference has no visible user or assistant text.";
+  if (message.text === null) return TEXT_OMITTED;
   const text = points(message.text);
   if (!Number.isSafeInteger(offset) || offset < 0) return "Offset must be a non-negative integer.";
   if (offset > text.length) return "Offset is past the end of this session entry.";
@@ -107,7 +133,7 @@ export function readSession(session: RecallSession, ref: string, offset = 0, nea
       const candidate = branch[index + direction * step];
       if (!candidate || candidate.type === "compaction" || contextIds.has(candidate.id)) break;
       const neighbor = visibleText(candidate, edits.get(candidate.id));
-      if (!neighbor) continue;
+      if (!neighbor?.text) continue;
       const chars = points(neighbor.text);
       return [{ ref: `${prefix}${neighbor.id}`, role: neighbor.role,
         excerpt: chars.slice(0, MAX_EXCERPT).join("") + (chars.length > MAX_EXCERPT ? "…" : "") }];
@@ -210,16 +236,19 @@ export function recallToolEvidence(session: RecallSession, toolName: string,
   if (!includeText || !refs) return status;
   const { content } = pair.message;
   const command = toolName === "bash" ? pair.call.arguments?.command : undefined;
-  let output = "";
-  for (const part of Array.isArray(content) ? content : []) {
-    if (part?.type !== "text" || typeof part.text !== "string" || !part.text) continue;
-    output += (output ? "\n" : "") + part.text.slice(0, MAX_PAGE + 1 - output.length);
-    if (output.length > MAX_PAGE) break;
-  }
+  const path = toolName === "read" ? pair.call.arguments?.path : undefined;
+  const omitCommand = typeof command === "string" && (!isSafeMemoryText(command) ||
+    command.split(/[\s"'`=;|&<>]+/).some((part) => isSensitivePath(part)));
+  const output = omitCommand || (typeof path === "string" && isSensitivePath(path))
+    ? null : recordedText(Array.isArray(content) ? content : []);
   const evidence = {
     toolName, isError, ...refs,
-    ...(typeof command === "string" && { command: command.slice(0, 600), ...(command.length > 600 && { commandTruncated: true }) }),
-    ...(output && { output: output.slice(0, MAX_PAGE), ...(output.length > MAX_PAGE && { outputTruncated: true }) }),
+    ...(omitCommand ? { command: TEXT_OMITTED } : typeof command === "string" && {
+      command: command.slice(0, MAX_COMMAND), ...(command.length > MAX_COMMAND && { commandTruncated: true }),
+    }),
+    ...(output === null ? { output: TEXT_OMITTED } : output && {
+      output: output.slice(0, MAX_PAGE), ...(output.length > MAX_PAGE && { outputTruncated: true }),
+    }),
   };
   const serialized = JSON.stringify(evidence, null, 2).replace(/[\p{Cc}\p{Cf}]/gu,
     char => char === "\n" ? char : char.split("").map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));

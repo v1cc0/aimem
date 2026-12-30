@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { devNull } from "node:os";
 import { callLocalTools, checkLocalDatabase, isAbsolutePath, isJsonObject as object, runBounded, utf8Text, type LocalMcpTarget } from "./local-mcp.ts";
+import { containsArchiveSecret, isSensitivePath, unsafeText } from "./sensitive-text.ts";
 
 export type Capture = { root: string; ref: string; head: string; db: string };
 
@@ -73,15 +74,11 @@ export async function startCapture(root: string, db: string, signal: AbortSignal
   return { root, ref, head, db };
 }
 
-const SENSITIVE_COMPONENT = /^(?:\.env(?:[._-].*)?|\.envrc|\.ssh|\.gnupg|\.aws|\.kube|\.docker|\.netrc|\.npmrc|\.pypirc|\.git-credentials|\.gitconfig|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..*)?|.*\.(?:key|pem|pfx|p12|pkcs12|jks|keystore|kdbx|asc|tfstate)(?:\..*)?)$|(?:^|[._-])(?:secrets?|credentials?|passwords?|tokens?|private[-_]?keys?|service[-_]?accounts?)(?:[._-]|$)/iu;
-const SECRET_TEXT = /-----BEGIN [^-\r\n]*(?:PRIVATE KEY|PGP PRIVATE KEY BLOCK)-----|\b(?:gh[pousr]_\w{12,}|github_pat_\w{12,}|(?:AKIA|ASIA)[A-Z0-9]{16}|(?:xox[baprs]|sk(?:_live|_test)?)[_-][\w-]{12,}|AIza[\w-]{20,}|eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+)\b|\b(?:bearer|authorization:\s*basic)\s+[\w+/=.-]{6,}|:\/\/[^\s/@]+:[^\s/@]+@|(?:pass(?:word|wd|phrase)|pwd|secret|token|(?:api|access|private)[-_ .]?key|credentials?)[\w.-]*["']?[ \t]*[:=][ \t]*["']?[^\s"'`,;\]}]/iu;
-const UNSAFE_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cf}]/u;
-
 function safeText(data: Buffer | undefined, label: string): string {
   if (!data) return `[${label} omitted: over byte limit]`;
   const value = utf8Text(data);
-  if (value === undefined || UNSAFE_TEXT.test(value)) return `[${label} omitted: not safe UTF-8 text]`;
-  if (SECRET_TEXT.test(value)) return `[${label} omitted: possible secret]`;
+  if (value === undefined || unsafeText.test(value)) return `[${label} omitted: not safe UTF-8 text]`;
+  if (containsArchiveSecret(value)) return `[${label} omitted: possible secret]`;
   return value.replace(/\n+$/, "") || `(no ${label.toLowerCase()})`;
 }
 
@@ -99,8 +96,8 @@ async function commitRecord(root: string, sha: string, parents: string[], scope:
     files = `[Changed files omitted: ${!pathBytes || paths ? "over file-list limit" : "not safe UTF-8 paths"}]`;
     patch = "[Patch omitted: no complete safe file list]";
   } else {
-    const safePaths = paths.filter((path) => !/[\p{Cc}\p{Cf}]/u.test(path) && !SECRET_TEXT.test(path) &&
-      !path.split("/").some((component) => SENSITIVE_COMPONENT.test(component)));
+    const safePaths = paths.filter((path) => !/[\p{Cc}\p{Cf}]/u.test(path) && !containsArchiveSecret(path) &&
+      !isSensitivePath(path, true));
     const omitted = paths.length - safePaths.length;
     files = [...safePaths.map((path) => JSON.stringify(path)),
       ...(omitted ? [`[${omitted} sensitive or unsafe path(s) omitted]`] : [])].join("\n") || "(no changed files)";

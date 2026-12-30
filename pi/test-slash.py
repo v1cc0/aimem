@@ -17,6 +17,8 @@ EXTENSION = Path(__file__).with_name("aimem-memory.ts").resolve()
 
 def check(root: Path, pi: str, aimem: str) -> None:
     revoke_prompt = "Revoke save while awaiting confirmation"
+    privacy_prompt = "Exercise the AiMem sensitive text boundaries"
+    fake_token = "ghp_fixtureOnly1234567890"
     home = root / "home"
     home.mkdir()
     agent = root / "agent"
@@ -199,7 +201,7 @@ def check(root: Path, pi: str, aimem: str) -> None:
     assert resumed == ("info", "AiMem: 1 new commit record(s)."), resumed
     (original / "picture.bin").write_bytes(b"\x00synthetic-binary-data")
     (original / "oversize.txt").write_text("sample text with many lines\n" * 4096)
-    second = commit("Fastforward fixture: second change")
+    second = commit(f"Fastforward fixture: second change\n\nAuthorization: Bearer {fake_token}")
     ((kind, error),) = run(original, ["/aimem sync"], database=root / "other.db")
     assert kind == "error" and "not the one approved" in error, (kind, error)
     assert mcp("aimem_status")["total_drawers"] == 3
@@ -218,6 +220,7 @@ def check(root: Path, pi: str, aimem: str) -> None:
     assert "+# Patch can explain the new behavior" in cards[0], cards[0]
     assert baseline in cards[0] and first in cards[1], cards
     assert all(secret not in "\n".join(cards) for secret in ("synthetic-sensitive-file", "synthetic-binary-data"))
+    assert fake_token not in cards[1] and "[Message omitted: possible secret]" in cards[1], cards[1]
     assert "oversize.txt" in cards[1] and "omitted" in cards[1].lower(), cards[1]
 
     def choose_inspect(event, approve):
@@ -343,6 +346,15 @@ def check(root: Path, pi: str, aimem: str) -> None:
                 delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": f"fixture-{name}", "type": "function",
                          "function": {"name": mcp_prefix + name, "arguments": json.dumps(arguments)}}]}
                 reason = "tool_calls"
+            if privacy_prompt in str(last_user) and len(results) < 3:
+                name, arguments = [
+                    ("status", {}),
+                    ("search", {"query": "aimemprivacyfixture"}),
+                    ("add_drawer", {"content": 'DB_PASSWORD="fixture-rejected-value"', "wing": "ignored", "room": "ignored"}),
+                ][len(results)]
+                delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": f"privacy-{name}", "type": "function",
+                         "function": {"name": mcp_prefix + name, "arguments": json.dumps(arguments)}}]}
+                reason = "tool_calls"
             chunk = {"id": "mock", "object": "chat.completion.chunk", "model": "scripted", "created": 1,
                      "choices": [{"index": 0, "delta": delta, "finish_reason": reason}]}
             self.send_response(200)
@@ -372,16 +384,48 @@ def check(root: Path, pi: str, aimem: str) -> None:
         run(linked, ["Persisted off turn"], profile=fresh_agent, model="fixture/scripted", database=no_work_db)
         save_messages = []
         run(linked, ["/aimem on", revoke_prompt], profile=fresh_agent, model="fixture/scripted", attached=save_messages)
+        assert mcp("aimem_status")["total_drawers"] == 5  # Late approval cannot save the card.
+        clean_card = "aimemprivacyfixture: keep the clean card"
+        suspect_card = "aimemprivacyfixture aimemhiddenonly " + "x " * 650 + fake_token
+        for card in (clean_card, suspect_card):
+            assert mcp("aimem_add_drawer", wing=wing, room="experience", content=card,
+                       source_file=str(original), added_by="fixture")["added"]
+        def raw_matches(query):
+            return [entry["content"] for entry in mcp("aimem_search", query=query, wing=wing, room="experience")["results"]]
+
+        assert sorted(raw_matches("aimemprivacyfixture")) == sorted([clean_card, suspect_card]), raw_matches("aimemprivacyfixture")
+        assert raw_matches("aimemhiddenonly") == [suspect_card]
+        def decline_safe_inspect(event):
+            serialized = json.dumps(event)
+            assert "aimemhiddenonly" not in serialized and fake_token not in serialized, event
+            if event["method"] == "select":
+                return {"value": event["options"][0]}
+            assert event["method"] == "confirm", event
+            return {"confirmed": False}
+
+        inspected = []
+        run(original, ["/aimem on", "/aimem inspect aimemhiddenonly"], profile=fresh_agent,
+            pick=decline_safe_inspect, attached=inspected)
+        assert not inspected
+        privacy_messages = []
+        run(original, [privacy_prompt], profile=fresh_agent, model="fixture/scripted", attached=privacy_messages)
+        search_result = next(msg for msg in privacy_messages if msg.get("toolName") == mcp_prefix + "search")
+        search_text = search_result["content"][0]["text"]
+        assert not search_result["isError"] and "aimemhiddenonly" not in search_text and fake_token not in search_text, search_result
+        assert [result["content"] for result in json.loads(search_text)["results"]] == [clean_card], search_result
+        rejected = next(msg for msg in privacy_messages if msg.get("toolName") == mcp_prefix + "add_drawer")
+        assert rejected["isError"] and "possible sensitive data" in rejected["content"][0]["text"], rejected
+        assert "fixture-rejected-value" not in rejected["content"][0]["text"], rejected
         server.shutdown()
     assert not no_work_db.exists()
-    assert mcp("aimem_status")["total_drawers"] == 5  # No card can be saved by late approval.
+    assert mcp("aimem_status")["total_drawers"] == 7  # Only the two fixtures were added.
     revoked = next(message for message in save_messages if message.get("toolName") == mcp_prefix + "add_drawer")
     assert revoked["isError"] and "AiMem is off" in revoked["content"][0]["text"], revoked
-    assert len(requests) == 8, len(requests)
+    assert len(requests) == 12, len(requests)
     aimem_tools = {"aimem_context_search", "aimem_context_read", "aimem_tool_recall"} | {
         f"mcp__aimem_local_coding_memory__aimem_{tool}" for tool in ("status", "search", "add_drawer")
     }
-    for i, request in enumerate(requests):
+    for i, request in enumerate(requests[:8]):
         tools = {tool["function"]["name"] for tool in request["tools"]}
         assert {"read", "mcp__unrelated__aimem_status"} <= tools, tools
         system = "\n".join(str(message["content"]) for message in request["messages"]
@@ -400,4 +444,4 @@ if __name__ == "__main__":
     assert pi and aimem, "Put pi and aimem on PATH first."
     with tempfile.TemporaryDirectory() as directory:
         check(Path(directory).resolve(), pi, aimem)
-    print("Pi RPC: mode loadout, persistence and save revocation; project binding, fastforward, inspect, and portable Codes routing passed")
+    print("Pi RPC: mode loadout, persistence and save revocation; project binding, fastforward, inspect, portable Codes routing, and sensitive text boundaries passed")

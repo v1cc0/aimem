@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { LocalMcpTarget } from "./local-mcp.ts";
 import { callLocalTools } from "./local-mcp.ts";
+import { isSafeMemoryText } from "./sensitive-text.ts";
 
 type ProjectScope = { root: string; source: string; wing: string };
 type Result = { id: string; room: string; content: string };
@@ -19,7 +20,7 @@ function resultsFor(payload: Record<string, unknown>, scope: ProjectScope, room:
   return payload.results.filter((result): result is Record<string, unknown> =>
     !!result && typeof result === "object" && !Array.isArray(result) && result.wing === scope.wing &&
       result.room === room && result.source_file === scope.source && typeof result.id === "string" &&
-      typeof result.content === "string")
+      typeof result.content === "string" && isSafeMemoryText(result.id) && isSafeMemoryText(result.content))
     .slice(0, MAX_RESULTS_PER_ROOM)
     .map((result) => ({ id: displayText(result.id as string, 128), room,
       content: displayText(result.content as string, MAX_PREVIEW) }))
@@ -64,6 +65,9 @@ export async function inspect(
     if (!ctx.isIdle() || ctx.hasPendingMessages()) throw new Error("Conversation became busy during keyword entry; no context was added.");
     if (entered === undefined) { notify("inspect cancelled."); return; }
     query = entered;
+  }
+  if (!isSafeMemoryText(query) || !isSafeMemoryText(scope.root) || !isSafeMemoryText(scope.source)) {
+    notify("possible sensitive data or unsafe text; no search was run.", "warning"); return;
   }
   query = displayText(query, MAX_QUERY).trim();
   if (!query) { notify("empty keywords; no search was run.", "warning"); return; }
