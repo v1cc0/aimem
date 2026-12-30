@@ -111,7 +111,7 @@ try {
     await writeFile(path, `${JSON.stringify({ ...header, id: sessionId })}\n${history}`, { mode: 0o600 });
     const start = Date.now();
     const request = run(process.execPath, [cli, "--offline", "--mode", "json", "--agent-dir", agent,
-      "--no-approve", "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools",
+      "--no-approve", "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools", "--exclude-tools", "aimem_tool_recall",
       "--session", path, "--model", PI_RECALL_EVAL_MODEL, "--thinking", "low",
       "--extension", join(root, label, extension), prompt], { cwd: root, env, timeout: 90000 });
     request.child.stdin.end();

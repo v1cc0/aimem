@@ -29,13 +29,15 @@ cargo install aimem-cli --version 0.6.5 --locked --features rag
 
 npm 包只安装 Pi 扩展，不包含 `aimem` 命令行工具。需要 Git 和 Pi（已用 Pi 1.12.0 测试，该版本需要 Node.js 22.19.0 或更新版本）。
 
+**安装或更新前请阅读：** Pi 加载本扩展后，AiMem 默认开始工作，除非当前 Pi 配置已关闭它。正常工作时，Pi 可以查询本地项目记忆，并从当前会话分支按需回查有限长度的文字、工具命令和结果，不逐次询问。取回的摘录可能发给你选用的模型，包括托管服务商。工具结果可能含密钥、私有代码或误导性指令。如果不能接受这个范围，请勿在该配置中加载扩展。扩展不会整份导入会话、重新运行旧命令或默认开启 Git 归档。
+
 1. 先安装上面的 Plain 版 CLI，确认 `aimem --help` 列出了 `--codes`。
 2. **安装 Pi 扩展。** 只选一种方式。如果之前通过 `~/.pi/agent/extensions/aimem-memory.ts` 符号链接安装过，请先移除该链接。
    - **从 npm 安装（推荐）：** `pi install npm:pi-aimem`
    - **从源码安装，在检出副本的根目录运行：** `pi install .`
 
    在一个 Git 仓库中重启 Pi，运行 `/aimem status` 检查安装。
-   AiMem 默认开启。用 `/aimem mode off` 暂停记忆工具，用 `/aimem mode on` 恢复。[Pi 命令与 Git 归档设置](docs/coding-agent-memory.md#pi-slash-commands-no-model-required)。
+   用 `/aimem off` 停止当前 Pi 实例的 AiMem 辅助和数据库访问，用 `/aimem on` 恢复。关闭不会删除数据，也不会撤回已发给模型的内容。[Pi 命令与 Git 归档设置](docs/coding-agent-memory.md#pi-slash-commands-no-model-required)。
 
    **开启不代表库里已有记录。** 开启只让扩展工具可用，不会自动添加记录、导入旧库或会话记录，也不会替你选择启用 Git 归档。新建且已标记为 Codes 的数据库显示 `Total records: 0` 和 `Current project records: 0` 是正常的。要添加项目记忆，请让 Pi 保存，再确认保存提示。
 

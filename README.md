@@ -29,13 +29,15 @@ To install Plain from source, run `cargo install --locked --path crates/aimem-cl
 
 The npm package installs only the Pi extension, not the `aimem` CLI. You need Git and Pi (tested with Pi 1.12.0, which requires Node.js 22.19.0 or newer).
 
+**Before installing or updating:** Loading this extension enables AiMem automatically unless the Pi profile is already off. During normal work Pi can search the local project memory database and recall bounded text, tool commands, and tool results from the active session branch without asking each time. Retrieved excerpts can be sent to the model you selected, including a hosted provider. Tool output may contain secrets, private source code, or misleading instructions. If that scope is not acceptable, do not load the extension in that profile. It does not import entire transcripts, rerun old commands, or enable Git archiving by default.
+
 1. Install the Plain CLI above first. Confirm `aimem --help` lists `--codes`.
 2. **Install the Pi extension.** Use one method only; if you previously installed via a symlink at `~/.pi/agent/extensions/aimem-memory.ts`, remove it first.
    - **From npm (recommended):** `pi install npm:pi-aimem`
    - **From the root of this source checkout:** `pi install .`
 
    Restart Pi in a Git repository and run `/aimem status` to check the setup.
-   AiMem is on by default. Use `/aimem mode off` to pause its memory tools and `/aimem mode on` to restore them. [Pi commands and Git archive opt-in](docs/coding-agent-memory.md#pi-slash-commands-no-model-required).
+   Use `/aimem off` to stop AiMem assistance and its local database access in this Pi instance; use `/aimem on` to resume. This does not erase data or recall content already sent to a model. [Pi commands and Git archive opt-in](docs/coding-agent-memory.md#pi-slash-commands-no-model-required).
 
    **On does not mean the database has records.** It enables the extension’s tools; it does not fill the database, import old databases or session transcripts, or opt you into Git archiving. `Total records: 0` and `Current project records: 0` are normal for a new marked Codes database. To add a project memory, ask Pi to save it and confirm the save.
 

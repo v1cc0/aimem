@@ -302,7 +302,7 @@ try {
     async function evaluate(task, index, arm, history, nativeCheckpoint) {
       let prompt = drift ? "Continue." : `I'm picking up the ${task.topic} change. Before I edit, remind me what was decided, why, and what compatibility constraint applies to this change. Use the prior record. Return JSON with keys decision, reason, constraint. For each value, quote only the exact sentence from the record, without its label, or use null if not recorded for this change.`;
       const args = [join(PI_PACKAGE_DIR, "dist/bundle/cli.js"), "--offline", "--mode", "json", "--agent-dir", agent,
-        "--no-approve", "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools",
+        "--no-approve", "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools", "--exclude-tools", "aimem_tool_recall",
         "--model", PI_RECALL_EVAL_MODEL, "--thinking", "low"];
       let path;
       let preRead;

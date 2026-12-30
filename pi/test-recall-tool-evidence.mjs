@@ -526,7 +526,7 @@ export default pi => {
 };
 `);
       const child = promisify(execFile)(process.execPath, [cli, "--offline", "--mode", "json", "--no-session", "--agent-dir", agent,
-        "--no-approve", "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools",
+        "--no-approve", "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools", "--exclude-tools", "aimem_tool_recall",
         "--model", "cap-fixture/fixture", "--thinking", "off", "--extension", mainExtension, "--extension", mock, "Synthetic cap check."],
         { cwd: root, env: { PATH: process.env.PATH, HOME: root }, timeout: 15_000 });
       child.child.stdin.end();
@@ -619,7 +619,7 @@ ${extractionTrial ? "" : `pi.registerTool({
       await writeFile(path, [{ ...session.getHeader(), cwd: work, id }, ...(extractionTrial ? [] : session.getEntries())].map(entry => JSON.stringify(entry)).join("\n") + "\n", { mode: 0o600 });
       const start = Date.now();
       const args = [cli, "--offline", "--mode", "json", "--agent-dir", agent, "--no-approve", "--no-extensions",
-        "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools", "--session", path, "--model", selectedModel,
+        "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools", "--exclude-tools", "aimem_tool_recall", "--session", path, "--model", selectedModel,
         "--thinking", fauxTrial ? "off" : "low", ...(extractionTrial ? [] : ["--extension", mainExtension]),
         ...(fauxTrial ? ["--extension", mockPath] : []),
         "--extension", join(root, `${extractionTrial ? "A" : arm}.mjs`), prompt];

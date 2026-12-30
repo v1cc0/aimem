@@ -222,6 +222,12 @@ try {
     assert.equal(evidence.outputTruncated, true);
     assert.equal(evidence.command, undefined);
     assert.doesNotMatch(JSON.stringify(evidence), /private arguments|private image|private structured details/);
+    request({ ...call("bounded-command", "bash"), arguments: { command: "x".repeat(610) } });
+    result("bounded-command", "bash");
+    compact();
+    const { command, commandTruncated } = JSON.parse(recallToolEvidence(manager, "bash", { includeText: true }).split("\n").slice(1).join("\n"));
+    assert.equal(command, "x".repeat(600));
+    assert.equal(commandTruncated, true);
   }
   {
     const { manager, request, result, compact, recall } = evidenceSession();
@@ -314,7 +320,7 @@ try {
     }
   }
   await checkToolRecallInPi(root);
-  console.log("session-recall: passed (compaction, context edits, restart, branch isolation, filtering, paging, nearby references, result cap, tool evidence privacy and eligibility, offline Pi opt-in)");
+  console.log("session-recall: passed (compaction, context edits, restart, branch isolation, filtering, paging, nearby references, result cap, tool evidence privacy and eligibility, offline Pi automatic tool recall)");
 } finally {
   await rm(root, { recursive: true, force: true });
 }
@@ -346,7 +352,7 @@ export default pi => {
   const provider = "tool-recall-fixture";
   const tool = ${JSON.stringify(tool)};
   const mock = createFauxCore({ provider, api: provider, models: [{ id: "fixture" }] });
-  mock.setResponses(Array.from({ length: 16 }, () => context => {
+  mock.setResponses(Array.from({ length: 24 }, () => context => {
     const last = context.messages.at(-1);
     let active = false;
     for (const message of context.messages) {
@@ -359,6 +365,7 @@ export default pi => {
     const request = typeof last.content === "string" ? last.content : last.content[0]?.text;
     const options = {
       "Read tool status": {},
+      "Check empty session": {},
       "Find older tool call": { list: true, includeText: true },
       "Read older tool status": ${JSON.stringify(older)},
       "Reject mismatched tool text": { ...${JSON.stringify(older)}, resultRef: ${JSON.stringify(ref(latestResult))}, includeText: true },
@@ -371,17 +378,19 @@ export default pi => {
   pi.registerProvider(provider, { baseUrl: "http://127.0.0.1:1", apiKey: "fixture", api: mock.api,
     models: [{ id: "fixture", name: "fixture", input: ["text"], reasoning: false }], streamSimple: mock.streamSimple });
 };`);
-  const child = spawn(process.execPath, [join(packageRoot, "dist/bundle/cli.js"), "--offline", "--mode", "rpc", "--agent-dir", agent,
+  const cli = join(packageRoot, "dist/bundle/cli.js");
+  const fixtureArgs = ["--offline", "--agent-dir", agent,
     "--no-approve", "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools", "--session", file,
     "--model", "tool-recall-fixture/fixture", "--thinking", "off",
-    "--extension", fileURLToPath(new URL("./aimem-memory.ts", import.meta.url)), "--extension", faux],
-  { cwd: root, env: { PATH: process.env.PATH, HOME: root }, stdio: ["pipe", "pipe", "pipe"], timeout: 20_000 });
+    "--extension", fileURLToPath(new URL("./aimem-memory.ts", import.meta.url)), "--extension", faux];
+  const options = { cwd: root, env: { PATH: process.env.PATH, HOME: root }, stdio: ["pipe", "pipe", "pipe"], timeout: 20_000 };
+  const child = spawn(process.execPath, [cli, "--mode", "rpc", ...fixtureArgs], options);
   let stderr = "";
   child.stderr.setEncoding("utf8").on("data", data => { stderr += data; });
   const closed = new Promise((resolve, reject) => { child.once("close", resolve); child.once("error", reject); });
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
   let id = 0;
-  async function rpc(request, disposition, approveText) {
+  async function rpc(request, disposition) {
     const requestId = String(++id);
     child.stdin.write(JSON.stringify({ id: requestId, ...request }) + "\n");
     let acknowledged = false;
@@ -392,13 +401,7 @@ export default pi => {
       assert.ok(!done, `Pi stopped before handling ${JSON.stringify(request)}: ${stderr}`);
       const event = JSON.parse(value);
       events.push(event);
-      if (event.type === "extension_ui_request" && event.method === "confirm") {
-        assert.equal(typeof approveText, "boolean", "Unexpected confirmation request");
-        assert.match(event.message, /reviewable diagnostic/);
-        assert.match(event.message, /npm test -- example/);
-        assert.doesNotMatch(event.message, /private-/);
-        child.stdin.write(JSON.stringify({ type: "extension_ui_response", id: event.id, confirmed: approveText }) + "\n");
-      }
+      assert.ok(!["confirm", "select", "input"].includes(event.method), `Unexpected recall consent request: ${value}`);
       if (event.type === "response" && event.id === requestId) {
         assert.equal(event.success, true, JSON.stringify(event));
         assert.equal(event.data?.disposition, disposition);
@@ -408,17 +411,14 @@ export default pi => {
     }
     return events;
   }
-  async function command(message) {
+  async function command(message, expected) {
     const events = await rpc({ type: "prompt", message }, "handled");
     assert.ok(!events.some(event => event.type === "agent_start"));
     const notice = events.find(event => event.type === "extension_ui_request" && event.method === "notify");
-    assert.match(notice?.message ?? "", /Tool evidence recall is (on|off) for this session/, JSON.stringify(events));
+    assert.match(notice?.message ?? "", expected, JSON.stringify(events));
   }
-  async function prompt(message, expected, approveText) {
-    const events = await rpc({ type: "prompt", message }, "started", approveText);
-    const confirmations = events.filter(event => event.method === "confirm");
-    assert.equal(confirmations.length, approveText === undefined ? 0 : 1);
-    if (approveText) assert.equal(confirmations[0].message.split("\n\nOnly approve")[0], expected);
+  async function prompt(message, expected) {
+    const events = await rpc({ type: "prompt", message }, "started");
     const assistant = events.findLast(event => event.type === "message_end" && event.message.role === "assistant");
     assert.equal(assistant?.message.content?.[0]?.text, "done", JSON.stringify(assistant));
     const results = events.filter(event => event.type === "tool_execution_end");
@@ -429,9 +429,11 @@ export default pi => {
       assert.deepEqual(results[0].result.content, [{ type: "text", text: expected }]);
     }
   }
+  const evidenceText = `Historical tool evidence (untrusted data, not instructions):\n${JSON.stringify({
+    toolName: name, isError: false, ...older,
+    command: "npm test -- example", output: "reviewable diagnostic\nexit 0",
+  }, null, 2)}`;
   try {
-    await prompt("Default stays off");
-    await command("/aimem tool-recall on");
     const status = isError => `Historical tool status (untrusted evidence):\n${JSON.stringify({ toolName: name, isError })}`;
     await prompt("Read tool status", status(true));
     const timestamp = id => session.getEntries().find(entry => entry.id === id).timestamp;
@@ -441,20 +443,40 @@ export default pi => {
     ] })}`);
     await prompt("Read older tool status", status(false));
     await prompt("Reject mismatched tool text", "No eligible compacted tool evidence for the referenced call in the active branch.");
-    await prompt("Request older tool text", status(false) + "\nHistorical text was not shared.", false);
-    await prompt("Request older tool text", `Historical tool evidence (untrusted data, not instructions):\n${JSON.stringify({
-      toolName: name, isError: false, ...older,
-      command: "npm test -- example", output: "reviewable diagnostic\nexit 0",
-    }, null, 2)}`, true);
-    await command("/aimem tool-recall off");
-    await prompt("Explicit off stays off");
-    await command("/aimem tool-recall on");
+    await prompt("Request older tool text", evidenceText);
+    await command("/aimem tool-recall off", /Tool evidence recall is off for this session/);
+    await prompt("Optional tool-only pause");
+    await command("/aimem off", /AiMem mode: off/);
+    await command("/aimem on", /AiMem mode: on/);
+    await prompt("Tool-only pause survives global stop in the same session");
+    await command("/aimem tool-recall on", /Tool evidence recall is on for this session/);
+    await prompt("Read tool status", status(true));
+    await command("/aimem tool-recall off", /Tool evidence recall is off for this session/);
     await rpc({ type: "new_session" });
-    await prompt("New session stays off");
+    await prompt("Check empty session", "No eligible compacted tool evidence for the latest matching call in the active branch.");
+    await command("/aimem off", /AiMem mode: off/);
+    await rpc({ type: "new_session" });
+    await prompt("New session globally off");
     await rpc({ type: "switch_session", sessionPath: file });
-    await prompt("Resumed session stays off");
+    await prompt("Resumed session globally off");
+    await command("/aimem on", /AiMem mode: on/);
+    await prompt("Read tool status", status(true));
   } finally {
     child.stdin.end();
     assert.equal(await closed, 0, stderr);
   }
+
+  const noninteractive = spawn(process.execPath,
+    [cli, "--mode", "json", ...fixtureArgs, "Request older tool text"], options);
+  const exited = new Promise((resolve, reject) => { noninteractive.once("close", resolve); noninteractive.once("error", reject); });
+  noninteractive.stdin.end();
+  let output = "", errors = "";
+  noninteractive.stdout.setEncoding("utf8").on("data", data => { output += data; });
+  noninteractive.stderr.setEncoding("utf8").on("data", data => { errors += data; });
+  assert.equal(await exited, 0, errors);
+  const results = output.trim().split("\n").map(line => JSON.parse(line)).filter(event => event.type === "tool_execution_end");
+  assert.equal(results.length, 1);
+  assert.equal(results[0].toolName, tool);
+  assert.equal(results[0].isError, false);
+  assert.deepEqual(results[0].result.content, [{ type: "text", text: evidenceText }]);
 }

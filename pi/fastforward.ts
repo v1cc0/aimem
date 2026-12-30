@@ -38,38 +38,38 @@ function gitEnv(): NodeJS.ProcessEnv {
   };
 }
 
-function git(root: string, args: string[], maxBuffer: number, failure: string, omitLarge = false) {
+function git(root: string, args: string[], maxBuffer: number, failure: string, signal: AbortSignal, omitLarge = false) {
   return runBounded("git", ["--no-pager", "-c", `core.attributesFile=${devNull}`, "-c", "core.quotePath=true", ...args],
-    root, GIT_TIMEOUT, maxBuffer, failure, { env: gitEnv(), omitLarge });
+    root, GIT_TIMEOUT, maxBuffer, failure, { env: gitEnv(), signal, omitLarge });
 }
 
-async function checkoutRoot(root: string): Promise<string> {
+async function checkoutRoot(root: string, signal: AbortSignal): Promise<string> {
   const failure = "Fastforward requires the pinned Git checkout root.";
   if (!isAbsolutePath(root)) throw new Error(failure);
   const canonical = await realpath(root).catch(() => { throw new Error(failure); });
-  if (utf8Text(await git(canonical, ["rev-parse", "--show-toplevel"], 16 * 1024, failure))?.replace(/\n$/, "") !== canonical) {
+  if (utf8Text(await git(canonical, ["rev-parse", "--show-toplevel"], 16 * 1024, failure, signal))?.replace(/\n$/, "") !== canonical) {
     throw new Error(failure);
   }
   return canonical;
 }
 
-async function branchHead(root: string, ref: string, failure: string): Promise<string> {
-  const head = utf8Text(await git(root, ["show-ref", "--verify", "--hash", "--", ref], 4096, failure))?.trim();
-  if (!head || !SHA.test(head) || utf8Text(await git(root, ["cat-file", "-t", head], 4096, failure))?.trim() !== "commit") {
+async function branchHead(root: string, ref: string, failure: string, signal: AbortSignal): Promise<string> {
+  const head = utf8Text(await git(root, ["show-ref", "--verify", "--hash", "--", ref], 4096, failure, signal))?.trim();
+  if (!head || !SHA.test(head) || utf8Text(await git(root, ["cat-file", "-t", head], 4096, failure, signal))?.trim() !== "commit") {
     throw new Error(failure);
   }
   return head;
 }
 
-export async function startCapture(root: string, db: string): Promise<Capture> {
-  root = await checkoutRoot(root);
+export async function startCapture(root: string, db: string, signal: AbortSignal): Promise<Capture> {
+  root = await checkoutRoot(root, signal);
   await checkLocalDatabase(db, "Fastforward");
   const failure = "Fastforward requires an attached local Git branch with a commit.";
-  const ref = utf8Text(await git(root, ["symbolic-ref", "--quiet", "--no-recurse", "HEAD"], 4096, failure))?.trim() ?? "";
+  const ref = utf8Text(await git(root, ["symbolic-ref", "--quiet", "--no-recurse", "HEAD"], 4096, failure, signal))?.trim() ?? "";
   if (!ref.startsWith("refs/heads/")) throw new Error(failure);
-  const head = await branchHead(root, ref, failure);
+  const head = await branchHead(root, ref, failure, signal);
   await git(root, [`--attr-source=${head}`, "rev-parse", "--is-inside-work-tree"], 4096,
-    "Fastforward requires a Git version that supports --attr-source.");
+    "Fastforward requires a Git version that supports --attr-source.", signal);
   return { root, ref, head, db };
 }
 
@@ -85,12 +85,12 @@ function safeText(data: Buffer | undefined, label: string): string {
   return value.replace(/\n+$/, "") || `(no ${label.toLowerCase()})`;
 }
 
-async function commitRecord(root: string, sha: string, parents: string[], scope: Scope): Promise<string> {
+async function commitRecord(root: string, sha: string, parents: string[], scope: Scope, signal: AbortSignal): Promise<string> {
   const failure = "Fastforward could not read commit content from the pinned checkout.";
   const message = safeText(await git(root, ["show", "-s", "--no-notes", "--no-show-signature", "--encoding=UTF-8", "--format=%B", sha, "--"],
-    MAX_MESSAGE, failure, true), "Message");
+    MAX_MESSAGE, failure, signal, true), "Message");
   const diff = ["diff", ...DIFF_FLAGS, `-O${devNull}`];
-  const pathBytes = await git(root, [...diff, "--name-only", "-z", parents[0], sha, "--"], MAX_PATH_BYTES, failure, true);
+  const pathBytes = await git(root, [...diff, "--name-only", "-z", parents[0], sha, "--"], MAX_PATH_BYTES, failure, signal, true);
   const pathText = utf8Text(pathBytes);
   const paths = pathText === "" ? [] : pathText?.endsWith("\0") ? pathText.slice(0, -1).split("\0") : undefined;
   let files: string;
@@ -108,7 +108,7 @@ async function commitRecord(root: string, sha: string, parents: string[], scope:
       ? safeText(await git(root, [`--attr-source=${sha}`, "-c", "diff.suppressBlankEmpty=false", ...diff, "--patch", "--no-color", "--full-index",
         "--src-prefix=a/", "--dst-prefix=b/", "--line-prefix=", "--submodule=short", "--no-indent-heuristic",
         "--diff-algorithm=myers", "--unified=3", "--inter-hunk-context=0", "--output-indicator-new=+",
-        "--output-indicator-old=-", "--output-indicator-context= ", parents[0], sha, "--", ...safePaths], MAX_PATCH, failure, true), "Patch")
+        "--output-indicator-old=-", "--output-indicator-context= ", parents[0], sha, "--", ...safePaths], MAX_PATCH, failure, signal, true), "Patch")
       : (omitted ? "[Patch omitted: all paths excluded]" : "(no patch)");
   }
   return `Repository UUID: ${scope.uuid}\nCommit: ${sha}\nParents: ${parents.join(" ")}\n\nMessage:\n${message}\n\nChanged files:\n${files}\n\nFirst-parent patch:\n${patch}`;
@@ -126,14 +126,14 @@ async function addRecord(target: LocalMcpTarget, scope: Scope, content: string):
   throw new Error("Fastforward could not confirm an added drawer or an exact duplicate in the pinned project.");
 }
 
-export async function captureCommits(command: string, capture: Capture, scope: Scope, codes: boolean):
+export async function captureCommits(command: string, capture: Capture, scope: Scope, codes: boolean, signal: AbortSignal):
 Promise<{ head: string; recorded: number; more: boolean }> {
-  if (!isCapture(capture) || await checkoutRoot(capture.root) !== capture.root) throw new Error("Invalid fastforward capture settings.");
+  if (!isCapture(capture) || await checkoutRoot(capture.root, signal) !== capture.root) throw new Error("Invalid fastforward capture settings.");
   const { root, ref, head } = capture;
-  const target = await branchHead(root, ref, "Fastforward cannot read the pinned local Git branch.");
+  const target = await branchHead(root, ref, "Fastforward cannot read the pinned local Git branch.", signal);
   if (target === head) return { head, recorded: 0, more: false };
   const history = utf8Text(await git(root, ["rev-list", "--first-parent", "--reverse", `--max-count=${MAX_HISTORY + 1}`,
-    `${head}..${target}`, "--"], (MAX_HISTORY + 1) * 65, HISTORY_ERROR))?.trim();
+    `${head}..${target}`, "--"], (MAX_HISTORY + 1) * 65, HISTORY_ERROR, signal))?.trim();
   const commits = history?.split("\n") ?? [];
   if (commits.length > MAX_HISTORY) throw new Error("Fastforward history exceeds the 4096-commit verification limit. No commits were captured.");
   if (commits.at(-1) !== target || !commits.every((sha) => SHA.test(sha))) throw new Error(HISTORY_ERROR);
@@ -143,14 +143,14 @@ Promise<{ head: string; recorded: number; more: boolean }> {
   let previous = head;
   for (const sha of batch) {
     const parents = utf8Text(await git(root, ["show", "-s", "--no-notes", "--no-show-signature", "--format=%P", sha, "--"],
-      16 * 1024, HISTORY_ERROR))?.trim().split(" ");
+      16 * 1024, HISTORY_ERROR, signal))?.trim().split(" ");
     // A cursor reachable only via a merge's other parents is not a valid baseline.
     if (parents?.[0] !== previous || !parents.every((parent) => SHA.test(parent))) throw new Error(HISTORY_ERROR);
-    records.push(await commitRecord(root, sha, parents, scope));
+    records.push(await commitRecord(root, sha, parents, scope, signal));
     previous = sha;
   }
 
-  const destination = { command, cwd: root, db: capture.db, operation: "Fastforward", codes };
+  const destination = { command, cwd: root, db: capture.db, operation: "Fastforward", codes, signal };
   await callLocalTools(destination, [], ACTOR);
   let recorded = 0;
   for (const content of records) if (await addRecord(destination, scope, content)) recorded++;

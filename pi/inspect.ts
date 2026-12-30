@@ -54,10 +54,13 @@ export async function inspect(
   query: string,
 ): Promise<void> {
   const notify = (message: string, kind: "info" | "warning" | "error" = "info") => ctx.ui.notify(`AiMem: ${message}`, kind);
+  const { signal } = target;
+  signal?.throwIfAborted();
   if (!ctx.hasUI) throw new Error("AiMem inspect requires an interactive UI.");
   if (!ctx.isIdle() || ctx.hasPendingMessages()) throw new Error("AiMem inspect requires an idle conversation with no queued messages.");
   if (!query.trim()) {
-    const entered = await ctx.ui.input("Inspect project memory", "Short keywords (up to 160 characters)");
+    const entered = await ctx.ui.input("Inspect project memory", "Short keywords (up to 160 characters)", { signal });
+    signal?.throwIfAborted();
     if (!ctx.isIdle() || ctx.hasPendingMessages()) throw new Error("Conversation became busy during keyword entry; no context was added.");
     if (entered === undefined) { notify("inspect cancelled."); return; }
     query = entered;
@@ -68,19 +71,23 @@ export async function inspect(
   const payloads = await callLocalTools(target, ROOMS.map((room) => ({
     name: "aimem_search", arguments: { query, wing: scope.wing, room, limit: MAX_RESULTS_PER_ROOM },
   })), "aimem-pi-inspect");
+  signal?.throwIfAborted();
   const results = payloads.flatMap((payload, index) => resultsFor(payload, scope, ROOMS[index]!));
   if (!ctx.isIdle() || ctx.hasPendingMessages()) throw new Error("Conversation became busy during AiMem search; no context was added.");
   if (!results.length) { notify("no matching project records."); return; }
 
   const labels = results.map(resultLabel);
-  const selectedLabel = await ctx.ui.select("Select AiMem record to inspect", labels);
+  const selectedLabel = await ctx.ui.select("Select AiMem record to inspect", labels, { signal });
+  signal?.throwIfAborted();
   if (selectedLabel === undefined) { notify("inspect cancelled."); return; }
   const selected = results[labels.indexOf(selectedLabel)];
   if (!selected) throw new Error("AiMem selection did not match a search result.");
   if (!ctx.isIdle() || ctx.hasPendingMessages()) throw new Error("Conversation became busy during AiMem inspect; no context was added.");
 
   const message = contextText(scope, selected);
-  if (!await ctx.ui.confirm("Add this exact record to the current conversation?", message)) {
+  const confirmed = await ctx.ui.confirm("Add this exact record to the current conversation?", message, { signal });
+  signal?.throwIfAborted();
+  if (!confirmed) {
     notify("record not added to conversation."); return;
   }
   if (!ctx.isIdle() || ctx.hasPendingMessages()) throw new Error("Conversation became busy during confirmation; no context was added.");

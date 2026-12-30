@@ -4,7 +4,7 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
 type JsonObject = Record<string, unknown>;
-export type LocalMcpTarget = { command: string; cwd: string; db: string; operation: string; codes?: boolean };
+export type LocalMcpTarget = { command: string; cwd: string; db: string; operation: string; codes?: boolean; signal?: AbortSignal };
 type ToolCall = { name: string; arguments: JsonObject };
 
 const MAX_MCP_INPUT = 256 * 1024;
@@ -20,12 +20,15 @@ export function isAbsolutePath(value: unknown): value is string {
 }
 
 export function runBounded(command: string, args: string[], cwd: string, timeout: number, maxBuffer: number, failure: string,
-                           options: { input?: string; env?: NodeJS.ProcessEnv; omitLarge?: boolean } = {}): Promise<Buffer | undefined> {
+                           options: { input?: string; env?: NodeJS.ProcessEnv; omitLarge?: boolean; signal?: AbortSignal } = {}): Promise<Buffer | undefined> {
+  options.signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     try {
-      const child = execFile(command, args, { cwd, timeout, maxBuffer, env: options.env, encoding: "buffer", killSignal: "SIGKILL" },
+      const child = execFile(command, args, { cwd, timeout, maxBuffer, env: options.env, signal: options.signal,
+        encoding: "buffer", killSignal: "SIGKILL" },
         (error, stdout) => {
-          if (!error) resolve(stdout);
+          if (options.signal?.aborted) reject(options.signal.reason);
+          else if (!error) resolve(stdout);
           else if (options.omitLarge && error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" &&
                    error.message.startsWith("stdout ")) resolve(undefined);
           else reject(new Error(failure));
@@ -62,7 +65,7 @@ function toolPayload(result: JsonObject, operation: string): JsonObject {
 }
 
 export async function callLocalTools(
-  { command, cwd, db, operation, codes }: LocalMcpTarget,
+  { command, cwd, db, operation, codes, signal }: LocalMcpTarget,
   calls: ToolCall[],
   verifyClient?: string,
 ): Promise<JsonObject[]> {
@@ -76,10 +79,11 @@ export async function callLocalTools(
   ];
   const input = requests.map((request, id) => JSON.stringify({ jsonrpc: "2.0", id, ...request })).join("\n") + "\n";
   if (Buffer.byteLength(input) > MAX_MCP_INPUT) throw new Error(`${operation} exceeded the local AiMem input limit.`);
+  signal?.throwIfAborted();
   await checkLocalDatabase(db, operation);
   const failure = `${operation} could not verify the local AiMem 0.6.0 MCP response.`;
   const output = utf8Text(await runBounded(command, ["--mcp", "--plain", ...(codes ? ["--codes"] : []), "--db-path", db], cwd,
-    MCP_TIMEOUT, MAX_MCP_OUTPUT, failure, { input }));
+    MCP_TIMEOUT, MAX_MCP_OUTPUT, failure, { input, signal }));
   let results: JsonObject[];
   try {
     const lines = output?.trimEnd().split("\n");

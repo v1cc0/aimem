@@ -16,6 +16,7 @@ EXTENSION = Path(__file__).with_name("aimem-memory.ts").resolve()
 
 
 def check(root: Path, pi: str, aimem: str) -> None:
+    revoke_prompt = "Revoke save while awaiting confirmation"
     home = root / "home"
     home.mkdir()
     agent = root / "agent"
@@ -81,7 +82,7 @@ def check(root: Path, pi: str, aimem: str) -> None:
                     slash = command is not None and command.startswith("/")
                     proc.stdin.write(json.dumps({"id": str(i), "type": kind, "message": command}) + "\n")
                     proc.stdin.flush()
-                    notice = None
+                    notice = revoked_confirmation = None
                     settled = response = False
                     while True:
                         line = events.get(timeout=15)
@@ -96,6 +97,12 @@ def check(root: Path, pi: str, aimem: str) -> None:
                                 approved_db = codes_db or (home / ".aimem" / "aimem-codes.db" if database is None else database)
                                 assert str(approved_db) in event["message"] and str(repo) in event["message"], event
                                 reply["confirmed"] = confirm
+                            elif command == revoke_prompt:
+                                assert event["method"] == "confirm" and "synthetic revoked card" in event["message"], event
+                                revoked_confirmation = {**reply, "confirmed": True}
+                                proc.stdin.write(json.dumps({"id": "revoke", "type": "prompt", "message": "/aimem off"}) + "\n")
+                                proc.stdin.flush()
+                                continue
                             else:
                                 assert command.startswith("/aimem inspect") and pick is not None, event
                                 reply.update(pick(event))
@@ -103,6 +110,12 @@ def check(root: Path, pi: str, aimem: str) -> None:
                             proc.stdin.flush()
                         if event.get("method") == "notify":
                             notice = event
+                        if event["type"] == "response" and event["id"] == "revoke":
+                            assert event["success"] and event["data"]["disposition"] == "handled", event
+                            assert notice and notice["message"] == "AiMem mode: off", notice
+                            proc.stdin.write(json.dumps(revoked_confirmation) + "\n")  # Deliberately late approval.
+                            proc.stdin.flush()
+                            revoked_confirmation = None
                         if event["type"] == "response" and event["id"] == str(i):
                             assert event["success"], event
                             if slash:
@@ -115,7 +128,7 @@ def check(root: Path, pi: str, aimem: str) -> None:
                             response = True
                         if event["type"] == "agent_settled":
                             settled = True
-                        if response and settled:
+                        if response and settled and revoked_confirmation is None:
                             break
                 if attached is not None:
                     proc.stdin.write('{"id":"messages","type":"get_messages"}\n')
@@ -178,7 +191,7 @@ def check(root: Path, pi: str, aimem: str) -> None:
     blocked = run(original, ["/aimem mode", "/aimem status", "/aimem inspect fixture", "/aimem sync",
                              "/aimem capture off", "/aimem project set name Blocked"], database=root / "off.db")
     assert blocked[:2] == [off, off], blocked
-    assert all(kind == "error" and "/aimem mode on" in text for kind, text in blocked[2:]), blocked
+    assert all(kind == "error" and "/aimem on" in text for kind, text in blocked[2:]), blocked
     assert settings_path.read_bytes() == before_off and not (root / "off.db").exists()
     assert mcp("aimem_status")["total_drawers"] == 2
     on, status, resumed = run(original, ["/aimem mode on", "/aimem capture", "/aimem sync"])
@@ -316,12 +329,22 @@ def check(root: Path, pi: str, aimem: str) -> None:
     assert mcp("aimem_status")["total_drawers"] == 5  # Legacy database remains separate.
 
     requests = []
+    mcp_prefix = "mcp__aimem_local_coding_memory__aimem_"
 
     class ScriptedModel(BaseHTTPRequestHandler):
         def do_POST(self):
-            requests.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append(request)
+            last_user = next(message["content"] for message in reversed(request["messages"]) if message["role"] == "user")
+            results = [message for message in request["messages"] if message["role"] == "tool"]
+            delta, reason = {"role": "assistant", "content": "OK"}, "stop"
+            if revoke_prompt in str(last_user) and len(results) < 2:
+                name, arguments = (("status", {}) if not results else ("add_drawer", {"content": "synthetic revoked card", "wing": "ignored", "room": "ignored"}))
+                delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": f"fixture-{name}", "type": "function",
+                         "function": {"name": mcp_prefix + name, "arguments": json.dumps(arguments)}}]}
+                reason = "tool_calls"
             chunk = {"id": "mock", "object": "chat.completion.chunk", "model": "scripted", "created": 1,
-                     "choices": [{"index": 0, "delta": {"role": "assistant", "content": "OK"}, "finish_reason": "stop"}]}
+                     "choices": [{"index": 0, "delta": delta, "finish_reason": reason}]}
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
@@ -341,16 +364,21 @@ def check(root: Path, pi: str, aimem: str) -> None:
             "exposure": "hidden", "toolExposure": {"aimem_status": "direct"},
         }}}))
         no_work_db = root / "off-model.db"
-        on, off, restored, paused = run(linked, ["/aimem mode", "On turn", "/aimem mode off", "Off turn",
-                                               "/aimem mode on", "Restored turn", "/aimem mode off",
+        on, off, restored, paused = run(linked, ["/aimem mode", "On turn", "/aimem off", "Off turn",
+                                               "/aimem on", "Restored turn", "/aimem mode off",
                                                None, "New session off turn"],
                                         profile=fresh_agent, model="fixture/scripted")
         assert on == restored == ("info", "AiMem mode: on") and off == paused == ("info", "AiMem mode: off")
         run(linked, ["Persisted off turn"], profile=fresh_agent, model="fixture/scripted", database=no_work_db)
+        save_messages = []
+        run(linked, ["/aimem on", revoke_prompt], profile=fresh_agent, model="fixture/scripted", attached=save_messages)
         server.shutdown()
     assert not no_work_db.exists()
-    assert len(requests) == 5, len(requests)
-    aimem_tools = {"aimem_context_search", "aimem_context_read"} | {
+    assert mcp("aimem_status")["total_drawers"] == 5  # No card can be saved by late approval.
+    revoked = next(message for message in save_messages if message.get("toolName") == mcp_prefix + "add_drawer")
+    assert revoked["isError"] and "AiMem is off" in revoked["content"][0]["text"], revoked
+    assert len(requests) == 8, len(requests)
+    aimem_tools = {"aimem_context_search", "aimem_context_read", "aimem_tool_recall"} | {
         f"mcp__aimem_local_coding_memory__aimem_{tool}" for tool in ("status", "search", "add_drawer")
     }
     for i, request in enumerate(requests):
@@ -358,11 +386,12 @@ def check(root: Path, pi: str, aimem: str) -> None:
         assert {"read", "mcp__unrelated__aimem_status"} <= tools, tools
         system = "\n".join(str(message["content"]) for message in request["messages"]
                            if message["role"] in {"system", "developer"})
-        if i in (0, 2):
+        if i in (0, 2, 5, 6):
             assert aimem_tools <= tools and "Use AiMem for a small project-scoped search" in system, (i, tools, system)
+            assert "Use aimem_tool_recall" in system, (i, system)
         else:
             assert not aimem_tools & tools and "Use AiMem for a small project-scoped search" not in system, (i, tools, system)
-            assert "Use aimem_context_search" not in system, (i, system)
+            assert "Use aimem_context_search" not in system and "Use aimem_tool_recall" not in system, (i, system)
 
 
 if __name__ == "__main__":
@@ -371,4 +400,4 @@ if __name__ == "__main__":
     assert pi and aimem, "Put pi and aimem on PATH first."
     with tempfile.TemporaryDirectory() as directory:
         check(Path(directory).resolve(), pi, aimem)
-    print("Pi RPC: mode loadout and persistence, project binding, fastforward, inspect, and portable Codes routing passed")
+    print("Pi RPC: mode loadout, persistence and save revocation; project binding, fastforward, inspect, and portable Codes routing passed")

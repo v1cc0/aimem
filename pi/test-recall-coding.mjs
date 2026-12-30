@@ -328,7 +328,7 @@ try {
       assert.ok(totalInput < 80_000, "Stopping before the next live run: reported input reached 80,000 tokens.");
       const started = Date.now();
       const request = run(process.execPath, [cli, "--offline", "--mode", "json", "--agent-dir", agent,
-        "--no-approve", "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools",
+        "--no-approve", "--no-extensions", "--no-context-files", "--no-skills", "--no-mcp", "--no-builtin-tools", "--exclude-tools", "aimem_tool_recall",
         "--session", sessionFile, "--model", PI_RECALL_EVAL_MODEL, "--thinking", "low",
         "--extension", join(root, arm, extension), prompt], { cwd: repo, env, timeout: 90000, maxBuffer: 2_000_000 });
       request.child.stdin.end();
