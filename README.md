@@ -39,7 +39,7 @@ The npm package installs only the Pi extension, not the `aimem` CLI. You need Gi
    Restart Pi in a Git repository and run `/aimem status` to check the setup.
    Use `/aimem off` to stop AiMem assistance and its local database access in this Pi instance; use `/aimem on` to resume. This does not erase data or recall content already sent to a model. [Pi commands and Git archiving](docs/coding-agent-memory.md#pi-slash-commands-no-model-required).
 
-   **A new database can still be empty.** AiMem saves a lesson only when the agent identifies a reusable one, and the initial Git baseline adds no records. Use `/aimem capture off` to stop archiving this project without disabling other memory features.
+   **A new database can still be empty.** AiMem saves a lesson only when the agent identifies a reusable one, and the initial Git baseline adds no records. Git archiving starts from the current baseline and never backfills older commits.
 
 ## Quick start
 

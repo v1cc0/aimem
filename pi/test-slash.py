@@ -32,8 +32,8 @@ def check(root: Path, pi: str, aimem: str) -> None:
     db = root / "memory.db"
     env = {"PATH": os.environ["PATH"], "HOME": str(home),
            "AIMEM_BIN": aimem, "AIMEM_DB_PATH": str(db)}
-    original, linked, occupied = [root / name for name in ("api", "api-next", "api-other")]
-    for repo in (original, linked, occupied):
+    original, linked, occupied, path_fresh = [root / name for name in ("api", "api-next", "api-other", "api-link")]
+    for repo in (original, linked, occupied, path_fresh):
         subprocess.run(["git", "init", "-q", str(repo)], env=env, check=True)
 
     def mcp(name, codes_db=None, database=db, **arguments):
@@ -148,10 +148,10 @@ def check(root: Path, pi: str, aimem: str) -> None:
                     raise
             return messages
 
-    before, renamed, remote, rejected, relinked, mode = run(original, [
+    before, renamed, remote, rejected, relinked = run(original, [
         "/aimem status", "/aimem project set name Example API",
         "/aimem project set remote https://user:synthetic-secret@example.test/api?token=synthetic-secret",
-        f"/aimem project set path {occupied}", f"/aimem project set path {linked}", "/aimem mode auto",
+        f"/aimem project set path {occupied}", f"/aimem project set path {linked}",
     ])
     ((_, after),) = run(linked, ["/aimem status"])
     assert before[0] == "info" and f"Database: {db}" in before[1], before
@@ -163,14 +163,26 @@ def check(root: Path, pi: str, aimem: str) -> None:
     assert str(linked) in after and "synthetic-secret" not in after, after
     assert renamed[0] == remote[0] == relinked[0] == "info", (renamed, remote, relinked)
     assert rejected[0] == "error" and "No records were merged" in rejected[1], rejected
-    assert mode[0] == "warning" and "/aimem mode [on|off]" in mode[1], mode
     settings_path = agent / "aimem-projects.json"
     assert "synthetic-secret" not in settings_path.read_text()
+    before_removed = settings_path.read_bytes()
+    before_removed_records = mcp("aimem_status")["total_drawers"]
+    mode, tool_recall, capture, sync = run(original, ["/aimem mode auto", "/aimem tool-recall off", "/aimem capture", "/aimem sync"])
+    assert mode[0] == tool_recall[0] == capture[0] == sync[0] == "warning", (mode, tool_recall, capture, sync)
+    assert all("/aimem mode" not in message and "/aimem tool-recall" not in message and
+               "/aimem capture" not in message and "/aimem sync" not in message
+               for _, message in (mode, tool_recall, capture, sync)), (mode, tool_recall, capture, sync)
+    assert settings_path.read_bytes() == before_removed and mcp("aimem_status")["total_drawers"] == before_removed_records
 
     (original / "app.py").write_text("# Old baseline\n")
     baseline = commit("Existing baseline")
-    (enabled, empty) = run(original, ["/aimem capture", "/aimem sync"])
-    assert baseline in enabled[1] and "0 new commit" in empty[1], (enabled, empty)
+    ((_, enabled),) = run(original, ["/aimem status"])
+    assert baseline in enabled and "Git archive: on" in enabled, enabled
+    path_change, path_restore = run(original, [f"/aimem project set path {path_fresh}", f"/aimem project set path {linked}"])
+    assert path_change[0] == path_restore[0] == "info", (path_change, path_restore)
+    assert json.loads(settings_path.read_text())[str(original)]["capture"]["root"] == str(original)
+    ((_, removed_sync),) = run(original, ["/aimem sync"])
+    assert removed_sync.startswith("Usage: /aimem status") and baseline in json.loads(settings_path.read_text())[str(original)]["capture"]["head"], removed_sync
     assert mcp("aimem_status")["total_drawers"] == 2
     # Model the format of a legacy, explicitly enabled archive before testing resume and retries.
     settings = json.loads(settings_path.read_text())
@@ -182,29 +194,28 @@ def check(root: Path, pi: str, aimem: str) -> None:
     first = commit("Fastforward fixture: first change\n\nThe body explains the first change.")
     # The global switch preserves the existing pre-switch approval and cursor.
     # Seed the off marker via the command in an unapproved checkout before restarting in the approved one.
-    (legacy_on, legacy_off, off) = run(linked, ["/aimem mode fastforward", "/aimem mode selected", "/aimem mode off"])
+    (legacy_on, legacy_off, off) = run(linked, ["/aimem mode fastforward", "/aimem mode selected", "/aimem off"])
     assert legacy_on[0] == legacy_off[0] == "warning", (legacy_on, legacy_off)
-    assert "/aimem capture on" in legacy_on[1] and "/aimem capture off" in legacy_off[1], (legacy_on, legacy_off)
+    assert all("/aimem capture" not in message and "/aimem mode" not in message for _, message in (legacy_on, legacy_off)), (legacy_on, legacy_off)
     assert off == ("info", "AiMem mode: off"), off
     before_off = settings_path.read_bytes()
     assert json.loads(before_off)[str(original)]["capture"]["head"] == baseline
     blocked = run(original, ["/aimem mode", "/aimem status", "/aimem inspect fixture", "/aimem sync",
                              "/aimem capture off", "/aimem project set name Blocked"], database=root / "off.db")
-    assert blocked[:2] == [off, off], blocked
+    assert blocked[0][0] == "error" and blocked[1] == off, blocked
     assert all(kind == "error" and "/aimem on" in text for kind, text in blocked[2:]), blocked
     assert settings_path.read_bytes() == before_off and not (root / "off.db").exists()
     assert mcp("aimem_status")["total_drawers"] == 2
-    on, status, resumed = run(original, ["/aimem mode on", "/aimem capture", "/aimem sync"])
+    on, status = run(original, ["/aimem on", "/aimem status"])
     assert on == ("info", "AiMem mode: on") and first in status[1], (on, status)
-    assert resumed == ("info", "AiMem: 0 new commit record(s)."), resumed
     (original / "picture.bin").write_bytes(b"\x00synthetic-binary-data")
     (original / "oversize.txt").write_text("sample text with many lines\n" * 4096)
     second = commit(f"Fastforward fixture: second change\n\nAuthorization: Bearer {fake_token}")
-    ((kind, error),) = run(original, ["/aimem sync"], database=root / "other.db")
-    assert kind == "error" and "not the one pinned" in error, (kind, error)
+    ((_, wrong_database),) = run(original, ["/aimem status"], database=root / "other.db")
+    assert "Captured through:" in wrong_database and json.loads(settings_path.read_text())[str(original)]["capture"]["head"] == first
     assert mcp("aimem_status")["total_drawers"] == 3
-    (synced, repeated) = run(original, ["/aimem sync", "/aimem sync"])
-    assert synced == repeated == ("info", "AiMem: 0 new commit record(s)."), (synced, repeated)
+    (synced, repeated) = run(original, ["/aimem status", "/aimem status"])
+    assert "Captured through:" in synced[1] and "Captured through:" in repeated[1], (synced, repeated)
     assert mcp("aimem_status")["total_drawers"] == 4
     wing = "pi_" + hashlib.sha256(str(original).encode()).hexdigest()[:20]
     results = [mcp("aimem_search", query=oid, wing=wing, room="commits")["results"] for oid in (first, second)]
@@ -256,20 +267,20 @@ def check(root: Path, pi: str, aimem: str) -> None:
     settings = json.loads(settings_path.read_text())
     settings[str(original)]["capture"]["head"] = baseline
     settings_path.write_text(json.dumps(settings))
-    ((_, _),) = run(original, ["/aimem sync"])
+    ((_, _),) = run(original, ["/aimem status"])
     assert mcp("aimem_status")["total_drawers"] == 5  # Retry after writing but before saving the cursor.
     assert json.loads(settings_path.read_text())[str(original)]["capture"]["head"] == second
 
     git("reset", "--hard", baseline)
     (original / "app.py").write_text("# Rewritten history\n")
     commit("Rewritten commit must not be archived")
-    (paused, disabled) = run(original, ["/aimem sync", "/aimem capture off"])
-    assert paused[0] == "error" and "first-parent history" in paused[1], paused
-    assert "Git archive: off" in disabled[1], disabled
+    paused, disabled = run(original, ["/aimem status", "/aimem status"])
+    assert paused[0] == disabled[0] == "info" and "Captured through:" in paused[1], (paused, disabled)
+    assert json.loads(settings_path.read_text())[str(original)]["capture"]["head"] == second, disabled
     (original / "app.py").write_text("# Another change after disabling capture\n")
     commit("A new commit with Git archive off")
-    ((kind, disabled),) = run(original, ["/aimem sync"])
-    assert kind == "error" and "not enabled" in disabled, disabled
+    ((kind, disabled),) = run(original, ["/aimem status"])
+    assert kind == "info" and "Captured through:" in disabled, disabled
     assert mcp("aimem_status")["total_drawers"] == 5
 
     codes_db = home / ".aimem" / "aimem-codes.db"
@@ -294,14 +305,33 @@ def check(root: Path, pi: str, aimem: str) -> None:
         assert not Path(f"{exported}-wal").exists()
 
     # A different checkout and Pi profile on a different machine can explicitly bind the same UUID.
+    git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm",
+        "Establish a synthetic checkout baseline before portable binding", repo=linked)
     fresh_agent = root / "other-agent"
     (fresh_agent / "extensions").mkdir(parents=True)
     (fresh_agent / "extensions" / EXTENSION.name).symlink_to(EXTENSION)
     (before, bound, after) = run(linked, ["/aimem status", f"/aimem project bind {portable_id}", "/aimem status"],
                                 codes_db=imported, profile=fresh_agent)
     assert "Current project records: 0" in before[1] and portable_id not in before[1], before
+    assert "Capture database:" in before[1], before
     assert bound[0] == after[0] == "info" and portable_id in after[1], (bound, after)
-    assert "Current project records: 1" in after[1], after
+    assert "Current project records: 1" in after[1] and "Git archive: on by default (not initialized)" in after[1], after
+    bound_agent = root / "bound-agent"
+    (bound_agent / "extensions").mkdir(parents=True)
+    (bound_agent / "extensions" / EXTENSION.name).symlink_to(EXTENSION)
+    bound_db = root / "bound.db"
+    ((_, bound_status),) = run(linked, ["/aimem status"], codes_db=bound_db, profile=bound_agent)
+    bound_id = next(line.split(": ", 1)[1] for line in bound_status.splitlines() if line.startswith("Project UUID:"))
+    bound_wing = "pi_" + bound_id.replace("-", "")
+    assert "Capture database:" in bound_status, bound_status
+    ((kind, wrong_db),) = run(linked, ["/aimem project bind 00000000-0000-4000-8000-000000000001"],
+                               codes_db=imported, profile=bound_agent)
+    assert kind == "error" and "database pinned" in wrong_db, wrong_db
+    assert mcp("aimem_add_drawer", codes_db=bound_db, wing=bound_wing, room="experience",
+               content="Existing bound checkout record", source_file=f"aimem-project:{bound_id}", added_by="aimem-pi")["added"]
+    ((kind, refused),) = run(linked, ["/aimem project bind 00000000-0000-4000-8000-000000000001"],
+                              codes_db=bound_db, profile=bound_agent)
+    assert kind == "error" and "already has records" in refused, refused
     scoped = []
 
     def select_portable(event):
@@ -314,16 +344,20 @@ def check(root: Path, pi: str, aimem: str) -> None:
     run(linked, ["/aimem inspect portable regression"], pick=select_portable, attached=scoped,
         codes_db=imported, profile=fresh_agent)
     assert len(scoped) == 1 and portable_card in scoped[0]["content"], scoped
-    ((enabled_kind, _),) = run(original, ["/aimem capture on"], database=None)
-    assert enabled_kind == "info"
+    settings = json.loads(settings_path.read_text())
+    settings[str(original)].pop("capture", None)
+    settings_path.write_text(json.dumps(settings))
+    ((enabled_kind, enabled_status),) = run(original, ["/aimem status"], database=None)
+    assert enabled_kind == "info" and "Git archive: on" in enabled_status
     (original / "app.py").write_text("# Portable patch fixture\n")
     sha = commit("Portable fastforward fixture")
-    run(original, ["/aimem sync"], database=None)
+    ((_, portable_status),) = run(original, ["/aimem status"], database=None)
+    assert sha in portable_status
     settings = json.loads(settings_path.read_text())
     settings[str(original)]["capture"]["head"] = git("rev-parse", "HEAD^")
     settings_path.write_text(json.dumps(settings))
-    ((kind, retry),) = run(original, ["/aimem sync"], database=None)
-    assert kind == "info" and "0 new commit record(s)" in retry, retry
+    ((kind, retry),) = run(original, ["/aimem status"], database=None)
+    assert kind == "info" and sha in retry, retry
     assert json.loads(settings_path.read_text())[str(original)]["capture"]["head"] == sha
     output = mcp("aimem_search", codes_db=codes_db, query=sha, wing=portable_wing, room="commits")
     assert len(output["results"]) == 1 and f"Commit: {sha}" in output["results"][0]["content"], output
@@ -343,12 +377,12 @@ def check(root: Path, pi: str, aimem: str) -> None:
     for repo in (auto, other):
         git("init", "-q", "-b", "main", str(repo))
         baseline = auto_commit(repo, "Existing commit is not backfilled")
-        ((_, capture),) = run(repo, ["/aimem capture"], database=auto_db)
+        ((_, capture),) = run(repo, ["/aimem status"], database=auto_db)
         assert baseline in capture and "Capture ref: refs/heads/main" in capture, capture
         auto_heads.append(baseline)
     assert auto_drawers() == 0
     first_auto = auto_commit(auto, "Auto capture after baseline without sync or model")
-    ((_, captured),) = run(auto, ["/aimem capture"], database=auto_db)
+    ((_, captured),) = run(auto, ["/aimem status"], database=auto_db)
     assert first_auto in captured and auto_drawers() == 1, captured
     assert run(auto, ["/aimem off"], database=auto_db) == [("info", "AiMem mode: off")]
     paused_settings = settings_path.read_bytes()
@@ -356,42 +390,36 @@ def check(root: Path, pi: str, aimem: str) -> None:
     skipped_other = auto_commit(other, "Skip commit in other checkout while globally off")
     assert run(other, [None, "/aimem status"], database=auto_db) == [("info", "AiMem mode: off")]
     assert settings_path.read_bytes() == paused_settings and auto_drawers() == 1
-    _, capture = run(auto, ["/aimem on", "/aimem capture"], database=auto_db)
+    _, capture = run(auto, ["/aimem on", "/aimem status"], database=auto_db)
     assert skipped_auto in capture[1] and auto_drawers() == 1, capture
-    ((_, capture),) = run(other, ["/aimem capture"], database=auto_db)
+    ((_, capture),) = run(other, ["/aimem status"], database=auto_db)
     assert skipped_other in capture and auto_drawers() == 1, capture
 
     git("switch", "-qc", "different", repo=auto)
     different = auto_commit(auto, "Do not move cursor to another branch")
-    ((kind, paused_ref),) = run(auto, ["/aimem sync"], database=auto_db)
-    assert kind == "error" and "pinned branch" in paused_ref, paused_ref
+    ((kind, paused_ref),) = run(auto, ["/aimem status"], database=auto_db)
+    assert kind == "info" and "Captured through:" in paused_ref, paused_ref
     assert json.loads(settings_path.read_text())[str(auto)]["capture"]["head"] == skipped_auto
     git("switch", "-q", "main", repo=auto)
     new_auto = auto_commit(auto, "Archive new commit after resume")
-    ((kind, paused_db),) = run(auto, ["/aimem sync"], database=root / "wrong-auto.db")
-    assert kind == "error" and "not the one pinned" in paused_db, paused_db
-    assert json.loads(settings_path.read_text())[str(auto)]["capture"]["head"] == skipped_auto
-    ((_, capture),) = run(auto, ["/aimem capture"], database=auto_db)
+    ((kind, paused_db),) = run(auto, ["/aimem status"], database=root / "wrong-auto.db")
+    assert kind == "info" and json.loads(settings_path.read_text())[str(auto)]["capture"]["head"] == skipped_auto, paused_db
+    ((_, capture),) = run(auto, ["/aimem status"], database=auto_db)
     assert new_auto in capture and auto_drawers() == 2, capture
     auto_wing = "pi_" + hashlib.sha256(str(auto).encode()).hexdigest()[:20]
     for oid in (*auto_heads, skipped_auto, different, first_auto, new_auto):
         hits = mcp("aimem_search", database=auto_db, query=oid, wing=auto_wing, room="commits")["results"]
         assert sum(f"\nCommit: {oid}\n" in hit["content"] for hit in hits) == int(oid in (first_auto, new_auto)), (oid, hits)
 
-    run(other, ["/aimem capture off"], database=auto_db)
-    disabled_head = auto_commit(other, "Never archive while opted out")
-    state, sync = run(other, ["/aimem capture", "/aimem sync"], database=auto_db)
-    assert state == ("info", "Git archive: off for this project") and sync[0] == "error", (state, sync)
+    settings = json.loads(settings_path.read_text())
+    settings[str(other)]["captureDisabled"] = True
+    settings[str(other)].pop("capture", None)
+    settings_path.write_text(json.dumps(settings))
+    auto_commit(other, "Never archive while opted out")
+    state, repeated_state = run(other, ["/aimem status", "/aimem status"], database=auto_db)
+    assert state[0] == repeated_state[0] == "info" and "Git archive: off for this project" in state[1], (state, repeated_state)
     other_settings = json.loads(settings_path.read_text())[str(other)]
     assert other_settings["captureDisabled"] is True and "capture" not in other_settings and auto_drawers() == 2
-    ((_, capture),) = run(other, ["/aimem capture on"], database=auto_db)
-    assert disabled_head in capture and auto_drawers() == 2, capture
-    run(other, ["/aimem off"], database=auto_db)
-    git("reset", "--hard", "HEAD^", repo=other)
-    auto_commit(other, "Do not advance the old cursor past rewritten history while resuming")
-    _, blocked_resume = run(other, ["/aimem on", "/aimem sync"], database=auto_db)
-    assert blocked_resume[0] == "error" and "first-parent history" in blocked_resume[1], blocked_resume
-    assert json.loads(settings_path.read_text())[str(other)]["capture"]["head"] == disabled_head and auto_drawers() == 2
 
     requests = []
     classifier_requests = []
@@ -485,11 +513,11 @@ def check(root: Path, pi: str, aimem: str) -> None:
             "exposure": "hidden", "toolExposure": {"aimem_status": "direct"},
         }}}))
         no_work_db = root / "off-model.db"
-        on, off, restored, paused = run(linked, ["/aimem mode", "On turn", "/aimem off", "Off turn",
-                                               "/aimem on", "Restored turn", "/aimem mode off",
+        on, off, restored, paused = run(linked, ["/aimem", "On turn", "/aimem off", "Off turn",
+                                               "/aimem on", "Restored turn", "/aimem off",
                                                None, "New session off turn"],
                                         profile=fresh_agent, model="fixture/scripted")
-        assert on == restored == ("info", "AiMem mode: on") and off == paused == ("info", "AiMem mode: off")
+        assert on[0] == restored[0] == "info" and "AiMem mode: on" in on[1] and restored == ("info", "AiMem mode: on") and off == paused == ("info", "AiMem mode: off")
         run(linked, ["Persisted off turn"], profile=fresh_agent, model="fixture/scripted", database=no_work_db)
         save_messages = []
         run(linked, ["/aimem on", revoke_prompt], profile=fresh_agent, model="fixture/scripted", attached=save_messages)

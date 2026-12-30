@@ -444,14 +444,11 @@ export default pi => {
     await prompt("Read older tool status", status(false));
     await prompt("Reject mismatched tool text", "No eligible compacted tool evidence for the referenced call in the active branch.");
     await prompt("Request older tool text", evidenceText);
-    await command("/aimem tool-recall off", /Tool evidence recall is off for this session/);
-    await prompt("Optional tool-only pause");
+    await command("/aimem tool-recall off", /Usage: \/aimem status/);
+    await prompt("Read tool status", status(true));
     await command("/aimem off", /AiMem mode: off/);
     await command("/aimem on", /AiMem mode: on/);
-    await prompt("Tool-only pause survives global stop in the same session");
-    await command("/aimem tool-recall on", /Tool evidence recall is on for this session/);
     await prompt("Read tool status", status(true));
-    await command("/aimem tool-recall off", /Tool evidence recall is off for this session/);
     await rpc({ type: "new_session" });
     await prompt("Check empty session", "No eligible compacted tool evidence for the latest matching call in the active branch.");
     await command("/aimem off", /AiMem mode: off/);

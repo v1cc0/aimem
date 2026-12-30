@@ -39,7 +39,7 @@ npm 包只安装 Pi 扩展，不包含 `aimem` 命令行工具。需要 Git 和 
    在一个 Git 仓库中重启 Pi，运行 `/aimem status` 检查安装。
    用 `/aimem off` 停止当前 Pi 实例的 AiMem 辅助和数据库访问，用 `/aimem on` 恢复。关闭不会删除数据，也不会撤回已发给模型的内容。[Pi 命令与 Git 归档设置](docs/coding-agent-memory.md#pi-slash-commands-no-model-required)。
 
-   **新数据库仍可能是空的。** Agent 找到可复用经验才会保存；首次建立 Git 基线不写入归档记录。用 `/aimem capture off` 可仅关闭当前项目的 Git 归档。
+   **新数据库仍可能是空的。** Agent 找到可复用经验才会保存；首次建立 Git 基线不写入归档记录。Git 归档从当前基线开始，不会回填更早的提交。
 
 ## 快速开始
 
