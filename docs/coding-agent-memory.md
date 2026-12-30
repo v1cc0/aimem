@@ -32,7 +32,7 @@ The flow to build toward is:
 1. At the start of relevant work, confirm the intended local AiMem database and search a small, explicit project scope.
 2. Show only short matching evidence. Keep its source so the agent and user can judge whether it applies.
 3. Expand a full record only when a short result is not enough.
-4. At the end, save a compact lesson only after the user asks and confirms the exact text.
+4. Save a short project lesson only when current work verifies something reusable; skip routine turns and transcripts.
 5. Keep task progress and current contracts in their project files.
 
 Do not import whole conversations by default. Raw history is large, can be incomplete after compaction, and mixes temporary statements with durable knowledge. If history import is added later, make it explicit and keep the source and limits visible.
@@ -41,7 +41,7 @@ Do not import whole conversations by default. Raw history is large, can be incom
 
 `pi/aimem-memory.ts` is the first practical step. It registers the local AiMem MCP server in plain mode and exposes only status, search, and add to Pi. It does not import session transcripts into the database.
 
-For each call, the extension resolves the canonical Git root. It uses the project Wing and the `experience` Room, and overwrites caller-supplied scope on search and add. Search returns at most five short records after exact Wing, Room, and `source_file` checks. This keeps records from similarly named repositories out of the model context. Saves use the same scope and provenance and require an interactive confirmation that shows the database path, repository, and exact text. A repeated exact text does not expose the existing record's details.
+For each call, the extension resolves the canonical Git root. It uses the project Wing and the `experience` Room, and overwrites caller-supplied scope on search and add. Search returns at most five short records after exact Wing, Room, and `source_file` checks. This keeps records from similarly named repositories out of the model context. Saves use the same verified project scope and provenance without a confirmation dialog. Pi allows at most one write attempt per agent run after validating the card length and checking for sensitive text. The agent is instructed to save only verified, reusable project lessons, not logs, chat, or guesses. AiMem does not start a separate model call to create cards. A repeated exact text does not expose the existing record's details.
 
 In Codes mode, the project scope is a stored UUID, independent of the checkout path. A new clone starts separately unless you link it explicitly. The legacy database still uses the canonical root of the original checkout. Scope labels organize records; they are not access controls.
 
@@ -61,7 +61,7 @@ Keep the chosen AiMem database path stable across Pi sessions. A search result i
 
 ## Pi slash commands (no model required)
 
-**An enabled extension can have an empty database.** `/aimem on` enables the tools; it does not fill the database, import old databases or session transcripts, or opt you into Git archiving. A new marked Codes database normally shows `Total records: 0` and `Current project records: 0` in `/aimem status` from a Git checkout. Pi saves a project memory only when you ask it to save one and confirm the save.
+**An enabled extension can have an empty database.** The first Git baseline adds no records, and Pi saves lessons only when the agent finds something reusable. AiMem does not import old databases or session transcripts.
 
 | Command | What it does |
 | --- | --- |
@@ -71,7 +71,7 @@ Keep the chosen AiMem database path stable across Pi sessions. A search result i
 | `/aimem project set path /path/to/checkout` | Links an existing checkout to this project's UUID and memories. The original path remains an anchor. A target that already has a different binding or its own records in the selected database is rejected; this command does not merge projects. |
 | `/aimem project bind <uuid>` | Use the same Codes project UUID on another machine, or attach a fresh checkout to an imported project. Refuses to change the UUID when the current one has records in the selected database. |
 | `/aimem off` / `/aimem on` | Stops or resumes memory assistance and AiMem database access, even outside Git. The default is `on`. A change applies in the current Pi instance and is saved in the Pi agent profile. `/aimem mode on` and `/aimem mode off` remain aliases. |
-| `/aimem capture [on\|off]` | Shows or changes the separate, project-level Git archive setting. The archive is off until you opt in. Enabling it requires confirmation and starts after the current commit. |
+| `/aimem capture [on\|off]` | Shows or changes Git archiving for this project. The default is on. `off` persists across restarts; `on` after a project opt-out starts a fresh baseline at current `HEAD`, with no backfill. |
 | `/aimem sync` | Captures the next batch of new commits for the enabled checkout and branch. Does not call a model. |
 | `/aimem inspect [keywords]` | Searches this project's lessons and commit archives. Pick one result and confirm its preview to add it to the current conversation without starting a model turn. |
 
@@ -81,12 +81,13 @@ Bindings are stored in `aimem-projects.json` in the Pi agent directory (normally
 
 ## Fastforward: local commit archives
 
-Run `/aimem capture on` on a branch with an existing commit. Confirm the checkout, ref, database file, and baseline commit. Pi then checks that ref when an interactive or RPC session starts or an agent run settles. Use `/aimem sync` after a commit made in another terminal if you do not want to wait. Pi does not install a Git hook, and does not run while closed. The pinned branch can advance through a local commit or a pull; this is a branch archive, not a record of who initiated the commit.
+With AiMem on, Pi initializes the archive on the first eligible session or sync in a checkout on an attached local branch with a commit. It pins the checkout, branch, project, and database and uses the current `HEAD` as the baseline without archiving it or any older commits. Pi checks for new commits at session start and after agent runs, including noninteractive runs. Use `/aimem sync` to check immediately. There is no Git hook; the pinned branch can advance by commit or pull while Pi is closed, and Pi can pick up those commits next time.
 
 - Each record contains the commit ID, parents, subject and body, changed files, and a bounded text patch. Merge commits are compared with their first parent; merged side-branch commits are not captured separately. Hosted PR comments are not available in Git.
 - Records go to the project's `commits` Room, separate from `experience`. This feature does not send patches to a model or add them to ordinary agent recall.
-- Each pass captures up to 10 commits. Limits are 8 KiB for the message, 200 paths or 32 KiB for the file list, and 32 KiB for the patch. Over-limit fields are omitted and marked. Common sensitive paths, unsafe text, and likely secrets are filtered; binary payloads are not requested. **This is not a secret scanner.** Enable capture only if the database can store the project's source code and commit text.
-- Restarting resumes from the stored cursor. If the active database changes, Git history is rewritten, or the pinned ref is gone, capture stops rather than writing to the old database or importing older history. A failed save leaves the cursor unchanged; retry with `/aimem sync`. Use `/aimem capture off` to remove the archive approval, then re-enable on the desired branch to set a new baseline without backfill. Linking a different checkout also requires turning capture off first. `/aimem off` only pauses the archive: after re-enabling AiMem, an approved archive resumes from its saved cursor and may include commits made during the pause. Existing approvals carry over from older versions.
+- Each pass captures up to 10 commits. Limits are 8 KiB for the message, 200 paths or 32 KiB for the file list, and 32 KiB for the patch. Over-limit fields are omitted and marked. Common sensitive paths, unsafe text, and likely secrets are filtered; binary payloads are not requested. **This is not a secret scanner.** Use `/aimem capture off` if the local database must not store this project's source code or commit text.
+- An automatic archive never follows a new branch, checkout, project, or database by itself. It pauses when it cannot verify its pinned source or cursor. A failed save leaves the cursor unchanged; retry with `/aimem sync`. To switch the archive to a new branch or linked checkout, use `/aimem capture off` first, then `/aimem capture on` in the new location. Older versions represented an opt-out by removing the archive setting. A missing setting now takes the new default; repeat `/aimem capture off` if you had disabled archiving that way.
+- For archives created under the new default, `/aimem off` stops writes. After `/aimem on`, the first successful check on the pinned source moves the baseline to the then-current `HEAD` without replaying the gap. This can also skip commits made after turning AiMem back on but before that check. Archives already configured by an older version retain their previous behavior: they resume from the saved cursor and can include commits made during the pause.
 - The pilot uses the AiMem Plain MCP interface and Git with `--attr-source` support. It pauses if it would have to verify more than 4,096 new commits at once. It uses a shared local settings lock while saving a batch; if Pi is killed and leaves `aimem-projects.json.lock` behind, remove that lock only after confirming no Pi process is using it.
 
 ## Inspect project memory
@@ -136,7 +137,7 @@ aimem codes split --input merged.db --project '12345678-1234-4234-8234-123456789
 AIMEM_CODES_DB_PATH="$PWD/merged.db" pi
 ```
 
-In each checkout, run `/aimem project bind <uuid>`, then `/aimem status`. To collect one shared project across machines, reuse its UUID **before** recording on each machine. If the same repo already has two independently assigned UUIDs, merge keeps both groups separate. It does not guess that a matching remote URL or local path means the groups are the same. Project-local capture settings and `fastforward` approvals do not travel; re-enable capture on the new machine when ready.
+In each checkout, run `/aimem project bind <uuid>`, then `/aimem status`. To collect one shared project across machines, reuse its UUID **before** recording on each machine. If the same repo already has two independently assigned UUIDs, merge keeps both groups separate. It does not guess that a matching remote URL or local path means the groups are the same. Project-local archive settings and cursors do not travel. The new machine starts its own baseline by default unless you disable capture there.
 
 Merge and split accept only marked, text-only Codes databases. They preserve Drawer IDs and fields, collapse identical copies of the same ID, and reject conflicting records. Every output must be a new file; split reports an error if the requested UUID has no records. Old `aimem.db` files are not automatically moved or imported; set `AIMEM_DB_PATH` explicitly to keep using a legacy file. Hosted PR comments, vectors, and knowledge-graph data are not part of this portable format.
 
@@ -157,9 +158,9 @@ Merge and split accept only marked, text-only Codes databases. They preserve Dra
 
 For a scoped, read-only tool-evidence pilot, see [EXO runtime logging and AiMem](exo-runtime-memory.md).
 
-1. Use the extension on real tasks and note useful hits, irrelevant hits, missed memories, and save prompts that interrupt work. Do not add automatic history ingestion yet.
+1. Use the extension on real tasks and note useful hits, irrelevant hits, missed memories, and unnecessary saves. Do not add automatic history ingestion yet.
 2. Improve the exact lookup contract: retrieve by Drawer ID within a project scope and carry source freshness or version information into the result.
 3. Fix server-side project filtering before candidate limits, then measure cross-project false hits and same-project recall with a larger coding corpus.
 4. Decide from observed use whether automatic session-start recall is worth the extra database access and prompt context.
 
-The first milestone is simple: use it every day, save only confirmed lessons, and let observed failures choose the next change.
+Check whether saved lessons are useful in later work, and let observed failures choose the next change.

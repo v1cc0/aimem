@@ -29,7 +29,7 @@ To install Plain from source, run `cargo install --locked --path crates/aimem-cl
 
 The npm package installs only the Pi extension, not the `aimem` CLI. You need Git and Pi (tested with Pi 1.12.0, which requires Node.js 22.19.0 or newer).
 
-**Before installing or updating:** Loading this extension enables AiMem automatically unless the Pi profile is already off. During normal work Pi can search the local project memory database and recall bounded text, tool commands, and tool results from the active session branch without asking each time. Retrieved excerpts can be sent to the model you selected, including a hosted provider. Tool output may contain secrets, private source code, or misleading instructions. The built-in filter skips some recognizable credentials, but it does not protect all sensitive content. If that scope is not acceptable, do not load the extension in that profile. It does not import entire transcripts, rerun old commands, or enable Git archiving by default.
+**Before installing or updating:** Unless the Pi profile is already off, loading AiMem enables it automatically. Pi can save a short, verified project lesson to the local database without asking, and AiMem archives new Git commits by default, including bounded messages, paths, and text patches. It starts from the current commit, not the old history. Pi can also search project memory and recall bounded text and tool evidence from the active session branch. Retrieved excerpts can reach your selected model provider. Filtering can miss credentials, private code, and personal data. Do not load the extension in a profile where this storage or sharing is unacceptable. AiMem does not import full transcripts or rerun commands.
 
 1. Install the Plain CLI above first. Confirm `aimem --help` lists `--codes`.
 2. **Install the Pi extension.** Use one method only; if you previously installed via a symlink at `~/.pi/agent/extensions/aimem-memory.ts`, remove it first.
@@ -37,9 +37,9 @@ The npm package installs only the Pi extension, not the `aimem` CLI. You need Gi
    - **From the root of this source checkout:** `pi install .`
 
    Restart Pi in a Git repository and run `/aimem status` to check the setup.
-   Use `/aimem off` to stop AiMem assistance and its local database access in this Pi instance; use `/aimem on` to resume. This does not erase data or recall content already sent to a model. [Pi commands and Git archive opt-in](docs/coding-agent-memory.md#pi-slash-commands-no-model-required).
+   Use `/aimem off` to stop AiMem assistance and its local database access in this Pi instance; use `/aimem on` to resume. This does not erase data or recall content already sent to a model. [Pi commands and Git archiving](docs/coding-agent-memory.md#pi-slash-commands-no-model-required).
 
-   **On does not mean the database has records.** It enables the extension’s tools; it does not fill the database, import old databases or session transcripts, or opt you into Git archiving. `Total records: 0` and `Current project records: 0` are normal for a new marked Codes database. To add a project memory, ask Pi to save it and confirm the save.
+   **A new database can still be empty.** AiMem saves a lesson only when the agent identifies a reusable one, and the initial Git baseline adds no records. Use `/aimem capture off` to stop archiving this project without disabling other memory features.
 
 ## Quick start
 

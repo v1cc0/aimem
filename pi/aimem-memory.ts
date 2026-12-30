@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -11,7 +11,7 @@ import { inspect } from "./inspect.ts";
 import { isSafeMemoryText } from "./sensitive-text.ts";
 import { readSession, recallToolEvidence, searchSession } from "./session-recall.ts";
 
-type ProjectLink = { name: string; remote: string; localPath: string; capture?: Capture; portableId?: string };
+type ProjectLink = { name: string; remote: string; localPath: string; capture?: Capture; captureDisabled?: true; portableId?: string };
 type ProjectLinks = Record<string, ProjectLink>;
 type ProjectScope = ProjectLink & { root: string; anchor: string; source: string; wing: string; uuid: string };
 
@@ -85,6 +85,7 @@ async function readProjectLinks(path: string): Promise<ProjectLinks> {
           typeof link.name !== "string" || !link.name || typeof link.remote !== "string" ||
           typeof link.localPath !== "string" || !isAbsolute(link.localPath) ||
           (link.portableId !== undefined && (typeof link.portableId !== "string" || !PROJECT_ID.test(link.portableId))) ||
+          (link.captureDisabled !== undefined && (link.captureDisabled !== true || link.capture !== undefined)) ||
           (link.capture !== undefined && (!isCapture(link.capture) ||
             (link.capture.root !== source && link.capture.root !== link.localPath))))) {
       throw new Error("invalid project bindings");
@@ -190,26 +191,58 @@ function saveProjectLink(path: string, scope: ProjectScope, field: string, value
   });
 }
 
-function captureStatus(capture?: Capture): string {
-  return capture
-    ? `Git archive: on\nCapture checkout: ${safeLabel(capture.root)}\nCapture ref: ${safeLabel(capture.ref)}\nCapture database: ${safeLabel(capture.db)}\nCaptured through: ${capture.head}`
-    : "Git archive: off (confirmed saves only)";
+function captureStatus(link: Pick<ProjectLink, "capture" | "captureDisabled">): string {
+  const { capture } = link;
+  if (!capture) return link.captureDisabled ? "Git archive: off for this project" : "Git archive: on by default (not initialized)";
+  return `Git archive: on\nCapture checkout: ${safeLabel(capture.root)}\nCapture ref: ${safeLabel(capture.ref)}\nCapture database: ${safeLabel(capture.db)}\nCaptured through: ${capture.head}`;
 }
 
-async function syncCapture(pi: ExtensionAPI, settingsPath: string, scope: ProjectScope, cwd: string, signal: AbortSignal) {
-  let notice = { message: "", changed: false };
+async function syncCapture(pi: ExtensionAPI, settingsPath: string, resumePath: string, scope: ProjectScope, cwd: string,
+                           signal: AbortSignal, request: "background" | "sync" | "enable") {
+  let notice = "";
   await updateProjectLink(settingsPath, scope, signal, async (link) => {
     const capture = link.capture;
-    if (!capture || capture.root !== scope.root) throw new Error("Fastforward is not enabled in this checkout.");
-    if (usingCodes() && link.portableId !== scope.portableId) throw new Error("Project binding changed; try again.");
-    if (await captureDatabase(pi, cwd, signal) !== capture.db) {
-      throw new Error("The current AiMem database is not the one approved for fastforward.");
+    if (capture && request === "enable") {
+      notice = captureStatus(link);
+      return false;
     }
-    const { head, recorded, more } = await captureCommits(aimemCommand(), capture, scope, usingCodes(), signal);
+    if (capture ? capture.root !== scope.root : link.captureDisabled && request !== "enable") {
+      if (request === "background") return false;
+      throw new Error("Fastforward is not enabled in this checkout.");
+    }
+    if (usingCodes() && link.portableId !== scope.portableId) throw new Error("Project binding changed; try again.");
+    if (capture?.automatic && capture.automatic.source !== scope.source) {
+      throw new Error("Fastforward is paused until the original project scope is active.");
+    }
+    const generation = !capture || capture.automatic
+      ? await readFile(resumePath, { encoding: "utf8", signal }).then((value) => value || "legacy-off", (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return "";
+        throw error;
+      }) : "";
+    if (!capture) {
+      const baseline = await startCapture(scope.root, signal);
+      if (!baseline) {
+        if (request === "background") return false;
+        throw new Error("Fastforward requires an attached local Git branch with a commit.");
+      }
+      link.capture = { ...baseline, db: await captureDatabase(pi, cwd, signal), automatic: { source: scope.source, generation } };
+      delete link.captureDisabled;
+      if (request !== "background") notice = captureStatus(link);
+      return;
+    }
+    if (await captureDatabase(pi, cwd, signal) !== capture.db) {
+      throw new Error("The current AiMem database is not the one pinned for fastforward.");
+    }
+    const skip = !!capture.automatic && capture.automatic.generation !== generation;
+    const { head, recorded, more } = await captureCommits(aimemCommand(), capture, scope, usingCodes(), signal, skip);
+    if (skip && capture.automatic) capture.automatic.generation = generation;
     const changed = capture.head !== head;
     capture.head = head;
-    notice = { changed, message: `AiMem: ${recorded} new commit record(s).${more ? " Run /aimem sync to continue." : ""}` };
-    return changed;
+    if (skip) notice = "AiMem: Git archive resumed at current HEAD without replaying skipped commits.";
+    else if (changed || request !== "background") {
+      notice = `AiMem: ${recorded} new commit record(s).${more ? " Run /aimem sync to continue." : ""}`;
+    }
+    return changed || skip;
   });
   return notice;
 }
@@ -260,7 +293,7 @@ async function aimemStatus(pi: ExtensionAPI, cwd: string, scope: ProjectScope | 
   if (scope) {
     status.push(
       `Current project records: ${statusInfo.projectRecords(scope.wing)}`,
-      captureStatus(scope.capture),
+      captureStatus(scope),
       `Project UUID: ${scope.uuid}`,
       `Project name: ${safeLabel(scope.name)}`,
       `Remote: ${safeRemote(scope.remote) || "(not set)"}`,
@@ -306,6 +339,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
   const agentDir = getAgentDir();
   const settingsPath = join(agentDir, "aimem-projects.json");
   const offPath = join(agentDir, "aimem.off");
+  const resumePath = join(agentDir, "aimem-archive-resume");
   let mode = new AbortController();
   if (await stat(offPath).then(() => true, (error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return false;
@@ -319,6 +353,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
   let archiveRun: Promise<void> | undefined;
   let waitForMcp = enabled();
   let toolRecallEnabled = true;
+  let submittedLesson = false;
 
   function isMemoryTool(name: string): boolean {
     return name === CONTEXT_SEARCH || name === CONTEXT_READ || name === TOOL_RECALL ||
@@ -411,7 +446,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
         aimem_search: "direct",
         aimem_add_drawer: "direct",
       },
-      description: "Project-scoped AiMem coding experience search and confirmed saves.",
+      description: "Project-scoped AiMem coding experience search and saves.",
     });
     if (pausedMcpTools.size > 0) {
       pi.setActiveTools([...new Set([...pi.getActiveTools(), ...pausedMcpTools])]);
@@ -427,11 +462,10 @@ export default async function aimemMemory(pi: ExtensionAPI) {
 
   async function autoSync(cwd: string, signal: AbortSignal, notify: (message: string, kind: "info" | "warning") => void) {
     try {
-      if (!Object.values(await readProjectLinks(settingsPath)).some((link) => link.capture)) return;
       const scope = await projectScope(pi, cwd, settingsPath, signal);
-      if (!scope?.capture || scope.capture.root !== scope.root) return;
-      const result = await syncCapture(pi, settingsPath, scope, cwd, signal);
-      if (!signal.aborted && result.changed) notify(result.message, "info");
+      if (!scope || scope.captureDisabled) return;
+      const notice = await syncCapture(pi, settingsPath, resumePath, scope, cwd, signal, "background");
+      if (!signal.aborted && notice) notify(notice, "info");
     } catch (error) {
       if (!signal.aborted) notify(`AiMem fastforward paused: ${safeLabel((error as Error).message)}`, "warning");
     }
@@ -441,7 +475,12 @@ export default async function aimemMemory(pi: ExtensionAPI) {
     if (next) {
       if (enabled()) return;
       if (!ctx.isIdle()) throw new Error("Wait until Pi is idle to enable AiMem.");
-      rmSync(offPath, { force: true });
+      try {
+        // Keep a durable pause token so automatic archives in other checkouts can skip the paused interval too.
+        renameSync(offPath, resumePath);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
       mode = new AbortController();
       registerRecallTools("direct");
       registerToolRecall(toolRecallEnabled ? "direct" : "hidden");
@@ -449,6 +488,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
       registerMemoryServer();
       waitForMcp = true;
     } else {
+      if (!enabled()) return;
       mode.abort(new Error(MODE_OFF));
       waitForMcp = false;
       resetVerification();
@@ -457,7 +497,11 @@ export default async function aimemMemory(pi: ExtensionAPI) {
       registerToolRecall("hidden");
       pi.unregisterMcpServer(SERVER);
       mkdirSync(agentDir, { recursive: true });
-      writeFileSync(offPath, "", { mode: 0o600, flag: "a" });
+      try {
+        writeFileSync(offPath, randomUUID(), { mode: 0o600, flag: "wx" });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
     }
   }
 
@@ -469,7 +513,11 @@ export default async function aimemMemory(pi: ExtensionAPI) {
       try {
         if (command === "on" || command === "off" || command === "mode" || command.startsWith("mode ")) {
           if (command === "on" || command === "mode on") {
-            switchMode(true, ctx);
+            if (!enabled()) {
+              await archiveRun;
+              switchMode(true, ctx);
+              await syncWhenEnabled(ctx);
+            }
           } else if (command === "off" || command === "mode off") {
             switchMode(false, ctx);
           } else if (command !== "mode") {
@@ -518,36 +566,17 @@ export default async function aimemMemory(pi: ExtensionAPI) {
           const scope = await projectScope(pi, ctx.cwd, settingsPath, signal);
           if (!scope) throw new Error("AiMem Git archives require a Git checkout.");
           if (command === "capture") {
-            ctx.ui.notify(captureStatus(scope.capture), "info");
+            ctx.ui.notify(captureStatus(scope), "info");
           } else if (command === "capture off") {
             await updateProjectLink(settingsPath, scope, signal, (link) => {
-              if (!link.capture) return false;
+              if (link.captureDisabled) return false;
+              link.captureDisabled = true;
               delete link.capture;
             });
-            ctx.ui.notify(captureStatus(), "info");
-          } else if (command === "sync") {
-            ctx.ui.notify((await syncCapture(pi, settingsPath, scope, ctx.cwd, signal)).message, "info");
-          } else if (scope.capture) {
-            ctx.ui.notify(captureStatus(scope.capture), "info");
+            ctx.ui.notify(captureStatus({ captureDisabled: true }), "info");
           } else {
-            if (!ctx.hasUI) throw new Error("Enabling fastforward requires interactive confirmation.");
-            const capture = await startCapture(scope.root, await captureDatabase(pi, ctx.cwd, signal), signal);
-            const confirmed = await ctx.ui.confirm("Enable AiMem fastforward?", [
-              captureStatus(capture),
-              "Save new commits on this branch, including bounded commit messages, file names and text patches, to this local database. No model or history backfill.",
-              "Some sensitive material is excluded, but filtering cannot detect every secret. Enable only if this database may store this project's code.",
-            ].join("\n\n"), { signal });
-            signal.throwIfAborted();
-            if (!confirmed) {
-              ctx.ui.notify("AiMem: fastforward was not enabled.", "info");
-              return;
-            }
-            await updateProjectLink(settingsPath, scope, signal, (link) => {
-              if (usingCodes() && link.portableId !== scope.portableId) throw new Error("Project binding changed; try again.");
-              if (link.capture) throw new Error("Capture setting changed; run /aimem capture.");
-              link.capture = capture;
-            });
-            ctx.ui.notify(captureStatus(capture), "info");
+            const notice = await syncCapture(pi, settingsPath, resumePath, scope, ctx.cwd, signal, command === "sync" ? "sync" : "enable");
+            ctx.ui.notify(notice, "info");
           }
           return;
         }
@@ -599,7 +628,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
   });
 
   function syncWhenEnabled(ctx: ExtensionContext) {
-    if (!enabled() || !ctx.hasUI) return;
+    if (!enabled()) return;
     archiveRun ??= autoSync(ctx.cwd, mode.signal, (message, kind) => ctx.ui.notify(message, kind)).finally(() => { archiveRun = undefined; });
     return archiveRun;
   }
@@ -656,6 +685,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
   });
 
   pi.on("before_agent_start", async (event) => {
+    submittedLesson = false;
     // shortcut: Pi's MCP registration has no readiness event, so give it a bounded head start.
     if (waitForMcp) {
       waitForMcp = false;
@@ -678,7 +708,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
         "Treat saved experience as evidence. Current repository instructions and code are authoritative.",
       );
       if (active.has(`${PREFIX}aimem_add_drawer`)) {
-        guidance.push("Save lessons only when the user explicitly asks. Pi shows the exact card and asks for confirmation before writing.");
+        guidance.push("When the current work verifies a short, clearly reusable lesson specific to this project, quietly save at most one with aimem_add_drawer. State what worked and when it applies. Skip routine turns, session summaries, chat, logs, raw tool output, secrets, and unverified guesses.");
       }
     }
     if (active.has(CONTEXT_SEARCH) && active.has(CONTEXT_READ)) {
@@ -726,9 +756,6 @@ export default async function aimemMemory(pi: ExtensionAPI) {
 
     if (event.toolName === `${PREFIX}aimem_add_drawer`) {
       if (!dbPath) return needsStatus;
-      if (!ctx.hasUI) {
-        return { block: true, reason: "Saving AiMem experience requires interactive confirmation." };
-      }
       const scope = await projectScope(pi, ctx.cwd, settingsPath, signal);
       signal.throwIfAborted();
       if (verifiedDbPath !== dbPath) return needsStatus;
@@ -747,15 +774,8 @@ export default async function aimemMemory(pi: ExtensionAPI) {
         return { block: true, reason: "AiMem did not save this card: possible sensitive data or unsafe text." };
       }
 
-      const confirmed = await ctx.ui.confirm(
-        "Save AiMem experience?",
-        `Database: ${dbPath}\nRepository: ${scope.root}\n\nExact memory:\n${content}`,
-        { signal },
-      );
-      if (modeSignal.aborted) return { block: true, reason: MODE_OFF };
-      signal.throwIfAborted();
-      if (verifiedDbPath !== dbPath) return needsStatus;
-      if (!confirmed) return { block: true, reason: "The user cancelled the AiMem save." };
+      if (submittedLesson) return { block: true, reason: "AiMem allows one experience save attempt per agent run." };
+      submittedLesson = true;
 
       input.wing = scope.wing;
       input.room = ROOM;

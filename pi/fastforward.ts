@@ -1,9 +1,9 @@
 import { realpath } from "node:fs/promises";
 import { devNull } from "node:os";
-import { callLocalTools, checkLocalDatabase, isAbsolutePath, isJsonObject as object, runBounded, utf8Text, type LocalMcpTarget } from "./local-mcp.ts";
+import { callLocalTools, isAbsolutePath, isJsonObject as object, runBounded, utf8Text, type LocalMcpTarget } from "./local-mcp.ts";
 import { containsArchiveSecret, isSensitivePath, unsafeText } from "./sensitive-text.ts";
 
-export type Capture = { root: string; ref: string; head: string; db: string };
+export type Capture = { root: string; ref: string; head: string; db: string; automatic?: { source: string; generation: string } };
 
 type Scope = { uuid: string; wing: string; source: string };
 
@@ -22,7 +22,9 @@ const HISTORY_ERROR = "Fastforward cannot verify the cursor on the pinned branch
 
 export function isCapture(value: unknown): value is Capture {
   if (!object(value) || !isAbsolutePath(value.root) || !isAbsolutePath(value.db) ||
-      typeof value.head !== "string" || !SHA.test(value.head) || typeof value.ref !== "string") return false;
+      typeof value.head !== "string" || !SHA.test(value.head) || typeof value.ref !== "string" ||
+      (value.automatic !== undefined && (!object(value.automatic) || typeof value.automatic.source !== "string" ||
+        typeof value.automatic.generation !== "string"))) return false;
   const ref = value.ref;
   return ref.startsWith("refs/heads/") && !ref.includes("..") && !ref.includes("@{") && !ref.endsWith(".") &&
     !/[\u0000-\u0020\u007f~^:?*\[\\]/u.test(ref) &&
@@ -62,16 +64,23 @@ async function branchHead(root: string, ref: string, failure: string, signal: Ab
   return head;
 }
 
-export async function startCapture(root: string, db: string, signal: AbortSignal): Promise<Capture> {
+async function attachedRef(root: string, signal: AbortSignal): Promise<string | undefined> {
+  const data = await git(root, ["symbolic-ref", "--quiet", "--no-recurse", "HEAD"], 4096,
+    "Fastforward requires an attached local Git branch.", signal).catch(() => { signal.throwIfAborted(); return undefined; });
+  const ref = data && utf8Text(data)?.trim();
+  return ref?.startsWith("refs/heads/") ? ref : undefined;
+}
+
+export async function startCapture(root: string, signal: AbortSignal): Promise<Pick<Capture, "root" | "ref" | "head"> | undefined> {
   root = await checkoutRoot(root, signal);
-  await checkLocalDatabase(db, "Fastforward");
-  const failure = "Fastforward requires an attached local Git branch with a commit.";
-  const ref = utf8Text(await git(root, ["symbolic-ref", "--quiet", "--no-recurse", "HEAD"], 4096, failure, signal))?.trim() ?? "";
-  if (!ref.startsWith("refs/heads/")) throw new Error(failure);
-  const head = await branchHead(root, ref, failure, signal);
+  const ref = await attachedRef(root, signal);
+  if (!ref) return;
+  const head = await branchHead(root, ref, "Fastforward requires an attached local Git branch with a commit.", signal)
+    .catch(() => { signal.throwIfAborted(); return undefined; });
+  if (!head) return;
   await git(root, [`--attr-source=${head}`, "rev-parse", "--is-inside-work-tree"], 4096,
     "Fastforward requires a Git version that supports --attr-source.", signal);
-  return { root, ref, head, db };
+  return { root, ref, head };
 }
 
 function safeText(data: Buffer | undefined, label: string): string {
@@ -123,10 +132,13 @@ async function addRecord(target: LocalMcpTarget, scope: Scope, content: string):
   throw new Error("Fastforward could not confirm an added drawer or an exact duplicate in the pinned project.");
 }
 
-export async function captureCommits(command: string, capture: Capture, scope: Scope, codes: boolean, signal: AbortSignal):
+export async function captureCommits(command: string, capture: Capture, scope: Scope, codes: boolean, signal: AbortSignal, skip: boolean):
 Promise<{ head: string; recorded: number; more: boolean }> {
   if (!isCapture(capture) || await checkoutRoot(capture.root, signal) !== capture.root) throw new Error("Invalid fastforward capture settings.");
   const { root, ref, head } = capture;
+  if (capture.automatic && await attachedRef(root, signal) !== ref) {
+    throw new Error("Fastforward is paused until this checkout returns to the pinned branch.");
+  }
   const target = await branchHead(root, ref, "Fastforward cannot read the pinned local Git branch.", signal);
   if (target === head) return { head, recorded: 0, more: false };
   const history = utf8Text(await git(root, ["rev-list", "--first-parent", "--reverse", `--max-count=${MAX_HISTORY + 1}`,
@@ -134,6 +146,12 @@ Promise<{ head: string; recorded: number; more: boolean }> {
   const commits = history?.split("\n") ?? [];
   if (commits.length > MAX_HISTORY) throw new Error("Fastforward history exceeds the 4096-commit verification limit. No commits were captured.");
   if (commits.at(-1) !== target || !commits.every((sha) => SHA.test(sha))) throw new Error(HISTORY_ERROR);
+  if (skip) {
+    // The verified first-parent chain must start immediately after the old cursor.
+    const parent = utf8Text(await git(root, ["rev-parse", "--verify", `${commits[0]}^1`], 4096, HISTORY_ERROR, signal))?.trim();
+    if (parent !== head) throw new Error(HISTORY_ERROR);
+    return { head: target, recorded: 0, more: false };
+  }
 
   const batch = commits.slice(0, MAX_BATCH);
   const records: string[] = [];
