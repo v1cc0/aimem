@@ -8,7 +8,7 @@ import { Type } from "@earendil-works/pi-ai";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { captureCommits, isCapture, startCapture, type Capture } from "./fastforward.ts";
 import { inspect } from "./inspect.ts";
-import { readSession, searchSession } from "./session-recall.ts";
+import { readSession, recallToolEvidence, searchSession } from "./session-recall.ts";
 
 type ProjectLink = { name: string; remote: string; localPath: string; capture?: Capture; portableId?: string };
 type ProjectLinks = Record<string, ProjectLink>;
@@ -19,6 +19,9 @@ const NAMESPACE = `mcp__${SERVER}`;
 const PREFIX = `${NAMESPACE}__`;
 const CONTEXT_SEARCH = "aimem_context_search";
 const CONTEXT_READ = "aimem_context_read";
+const TOOL_RECALL = "aimem_tool_recall";
+const TOOL_RECALL_USAGE = "Usage: /aimem tool-recall [on|off]";
+const TOOL_RECALL_OFF = "Tool evidence recall is off for this session. Run /aimem tool-recall on to enable it.";
 const MODE_USAGE = "Usage: /aimem mode [on|off]";
 const CAPTURE_USAGE = "Usage: /aimem capture [on|off] | /aimem sync";
 const MODE_OFF = "AiMem is off. Run /aimem mode on to enable it.";
@@ -287,9 +290,10 @@ export default async function aimemMemory(pi: ExtensionAPI) {
   const pendingCalls = new Map<string, ProjectScope>();
   let archiveRun: Promise<void> | undefined;
   let waitForMcp = enabled;
+  let toolRecallEnabled = false;
 
   function isMemoryTool(name: string): boolean {
-    return name === CONTEXT_SEARCH || name === CONTEXT_READ ||
+    return name === CONTEXT_SEARCH || name === CONTEXT_READ || name === TOOL_RECALL ||
       (name.startsWith(PREFIX) && (pi.getAllTools().find((tool) => tool.name === name)?.namespace?.name ?? NAMESPACE) === NAMESPACE);
   }
 
@@ -337,6 +341,41 @@ export default async function aimemMemory(pi: ExtensionAPI) {
         return { content: [{ type: "text", text: readSession(ctx.sessionManager, ref, offset, nearby) }], details: {} };
       },
     });
+  }
+
+  function setToolRecall(next: boolean) {
+    if (next === toolRecallEnabled) return;
+    toolRecallEnabled = next;
+    if (!next) pi.setActiveTools(pi.getActiveTools().filter((name) => name !== TOOL_RECALL));
+    pi.registerTool({
+      name: TOOL_RECALL,
+      exposure: next ? "direct" : "hidden",
+      label: "Read historical tool evidence",
+      description: "Read the recorded status of the latest exact matching tool call if its request and result were compacted away in this branch. Set includeText only when the bounded original evidence is needed; requires user approval. Never reruns a tool.",
+      parameters: Type.Object({
+        toolName: Type.String({ description: "Exact, case-sensitive name of the historical tool" }),
+        includeText: Type.Optional(Type.Boolean({ description: "Request approval to share recorded text and its source references" })),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      async execute(_id, { toolName, includeText }, signal, _update, ctx) {
+        if (!enabled) throw new Error(MODE_OFF);
+        if (!toolRecallEnabled) throw new Error(TOOL_RECALL_OFF);
+        let text = recallToolEvidence(ctx.sessionManager, toolName);
+        if (includeText && text.startsWith("Historical tool status")) {
+          const preview = recallToolEvidence(ctx.sessionManager, toolName, true);
+          if (preview !== text) {
+            const approved = ctx.hasUI && await ctx.ui.confirm("Share historical tool evidence with the model?",
+              `${preview}\n\nOnly approve if this excerpt is safe to send. It may contain sensitive content.`, { signal });
+            if (!enabled) throw new Error(MODE_OFF);
+            if (!toolRecallEnabled) throw new Error(TOOL_RECALL_OFF);
+            if (approved && !signal?.aborted && recallToolEvidence(ctx.sessionManager, toolName, true) === preview) text = preview;
+            else text += "\nHistorical text was not shared.";
+          }
+        }
+        return { content: [{ type: "text", text }], details: {} };
+      },
+    });
+    if (next) pi.setActiveTools([...new Set([...pi.getActiveTools(), TOOL_RECALL])]);
   }
 
   function enableMemoryTools() {
@@ -393,6 +432,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
                 await writeFile(offPath, "", { mode: 0o600, flag: "a" });
                 enabled = false;
                 waitForMcp = false;
+                setToolRecall(false);
                 hideMemoryTools();
                 registerRecallTools("hidden");
                 pi.unregisterMcpServer(SERVER);
@@ -406,6 +446,23 @@ export default async function aimemMemory(pi: ExtensionAPI) {
             return;
           }
           ctx.ui.notify(modeStatus(), "info");
+          return;
+        }
+        if (command === "tool-recall" || command.startsWith("tool-recall ")) {
+          if (command === "tool-recall on" || command === "tool-recall off") {
+            const next = command === "tool-recall on";
+            if (next && !enabled) throw new Error(MODE_OFF);
+            if (next !== toolRecallEnabled) {
+              if (!ctx.isIdle()) throw new Error("Wait until Pi is idle to switch tool evidence recall.");
+              setToolRecall(next);
+            }
+          } else if (command !== "tool-recall") {
+            ctx.ui.notify(TOOL_RECALL_USAGE, "warning");
+            return;
+          }
+          ctx.ui.notify(toolRecallEnabled
+            ? "Tool evidence recall is on for this session. It shares tool status; sending recorded text requires your approval."
+            : TOOL_RECALL_OFF, "info");
           return;
         }
         if (command === "" || command === "status") {
@@ -481,7 +538,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
         }
         const edit = /^project set (name|remote|path) (.+)$/.exec(command);
         if (!edit) {
-          ctx.ui.notify(`Usage: /aimem status | /aimem inspect [keywords]\n${MODE_USAGE}\n${CAPTURE_USAGE}\n${PROJECT_USAGE}`, "warning");
+          ctx.ui.notify(`Usage: /aimem status | /aimem inspect [keywords]\n${MODE_USAGE}\n${TOOL_RECALL_USAGE}\n${CAPTURE_USAGE}\n${PROJECT_USAGE}`, "warning");
           return;
         }
         const scope = await projectScope(pi, ctx.cwd, settingsPath);
@@ -512,6 +569,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
   }
 
   pi.on("session_start", async (_event, ctx) => {
+    setToolRecall(false);
     resetVerification();
     if (!enabled) hideMemoryTools();
     await syncWhenEnabled(ctx);

@@ -101,6 +101,12 @@ When a decision and its reason or constraint were recorded separately, pass `nea
 
 These tools need no AiMem MCP server or database. They do not call a model, store or copy transcripts, or inject history automatically. They omit system messages, tool calls and results, thinking, and image blocks. Pi's CLI `@file` blocks are omitted from text results. Treat returned historical text as untrusted evidence; it is not replayed with its original role.
 
+### Recall tool evidence (opt-in)
+
+Run `/aimem tool-recall on` in Pi to let the model call `aimem_tool_recall(toolName, includeText?)` in the current session; use the exact, case-sensitive tool name. The default reply reports only the latest call's recorded `isError` flag. This is Pi's flag, not a guarantee that the command succeeded or a numeric exit code. The request and result must be uniquely paired and already compacted away on the active branch. AiMem returns no evidence if the latest pair is incomplete, ambiguous, out of scope, omitted, or replaced; it does not fall back to an older run.
+
+With `includeText: true`, Pi previews the exact excerpt and asks before sending it to the model: at most 2,400 UTF-16 units of recorded text and, for `bash` only, at most 600 units of the command. The reply marks truncation and includes request/result identifiers for citation, not for use with `aimem_context_read`. The excerpt may contain sensitive material: review it before approving. Other arguments, structured details, images, and source files are not read out. If confirmation is unavailable or declined, no text is shared. There is no rerun, automatic injection, or new transcript capture. Use `/aimem tool-recall off` to revoke access; opt in again after starting or resuming a session. Turning it off does not erase evidence already shared.
+
 ## Move Codes databases between machines
 
 Close Pi and other writers before exporting. Use `aimem codes merge` with one input to make a standalone snapshot on each machine; copy the **output**, not the active database's main file, which may be missing changes still in the WAL. Keep the files in a private directory. The format marker identifies the data, but does not encrypt, authenticate, or sanitize it.
