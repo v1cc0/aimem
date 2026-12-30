@@ -351,24 +351,27 @@ export default async function aimemMemory(pi: ExtensionAPI) {
       name: TOOL_RECALL,
       exposure: next ? "direct" : "hidden",
       label: "Read historical tool evidence",
-      description: "Read the recorded status of the latest exact matching tool call if its request and result were compacted away in this branch. Set includeText only when the bounded original evidence is needed; requires user approval. Never reruns a tool.",
+      description: "Read status for the latest matching tool call compacted away in this branch. Use list to find earlier eligible calls, then pass both references to select one. Sharing bounded recorded text requires user approval. Never reruns a tool.",
       parameters: Type.Object({
         toolName: Type.String({ description: "Exact, case-sensitive name of the historical tool" }),
-        includeText: Type.Optional(Type.Boolean({ description: "Request approval to share recorded text and its source references" })),
+        list: Type.Optional(Type.Boolean({ description: "List up to five eligible calls, newest first, with metadata only. Do not pass references in list mode." })),
+        requestRef: Type.Optional(Type.String({ description: "Exact request reference; pass together with its result reference" })),
+        resultRef: Type.Optional(Type.String({ description: "Exact result reference from the same listed call" })),
+        includeText: Type.Optional(Type.Boolean({ description: "Request approval to share recorded text for one call. Ignored in list mode." })),
       }),
       annotations: { readOnlyHint: true, openWorldHint: false },
-      async execute(_id, { toolName, includeText }, signal, _update, ctx) {
+      async execute(_id, { toolName, includeText, ...selection }, signal, _update, ctx) {
         if (!enabled) throw new Error(MODE_OFF);
         if (!toolRecallEnabled) throw new Error(TOOL_RECALL_OFF);
-        let text = recallToolEvidence(ctx.sessionManager, toolName);
+        let text = recallToolEvidence(ctx.sessionManager, toolName, selection);
         if (includeText && text.startsWith("Historical tool status")) {
-          const preview = recallToolEvidence(ctx.sessionManager, toolName, true);
+          const preview = recallToolEvidence(ctx.sessionManager, toolName, { ...selection, includeText: true });
           if (preview !== text) {
             const approved = ctx.hasUI && await ctx.ui.confirm("Share historical tool evidence with the model?",
               `${preview}\n\nOnly approve if this excerpt is safe to send. It may contain sensitive content.`, { signal });
             if (!enabled) throw new Error(MODE_OFF);
             if (!toolRecallEnabled) throw new Error(TOOL_RECALL_OFF);
-            if (approved && !signal?.aborted && recallToolEvidence(ctx.sessionManager, toolName, true) === preview) text = preview;
+            if (approved && !signal?.aborted && recallToolEvidence(ctx.sessionManager, toolName, { ...selection, includeText: true }) === preview) text = preview;
             else text += "\nHistorical text was not shared.";
           }
         }

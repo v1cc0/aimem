@@ -10,6 +10,7 @@ type ContextReplacement = { content: MessageContent } | null;
 type SessionEntry = {
   id: string;
   type: string;
+  timestamp?: string;
   message?: { role: string; content: MessageContent; toolCallId?: string; toolName?: string; isError?: boolean };
   targetId?: string;
   replacement?: ContextReplacement;
@@ -120,67 +121,103 @@ function toolCalls(content: MessageContent | undefined): MessageBlock[] {
   return Array.isArray(content) ? content.filter((part) => part?.type === "toolCall") : [];
 }
 
-export function recallToolEvidence(session: RecallSession, toolName: string, includeText = false): string {
-  const unavailable = "No eligible compacted tool evidence for the latest matching call in the active branch.";
+type ToolRecallOptions = { list?: boolean; requestRef?: string; resultRef?: string; includeText?: boolean };
+
+function validToolRefPart(id: string): boolean {
+  return typeof id === "string" && id.length > 0 && id.length <= 128 && !/[^\w-]/.test(id);
+}
+
+export function recallToolEvidence(session: RecallSession, toolName: string,
+  { list, requestRef, resultRef, includeText }: ToolRecallOptions = {}): string {
   if (typeof toolName !== "string" || !toolName || toolName.length > 128 || /[^\w-]/.test(toolName)) return "Provide an exact tool name.";
+  const selected = requestRef !== undefined || resultRef !== undefined;
+  const unavailable = `No eligible compacted tool evidence for ${list ? "this tool" : selected ? "the referenced call" : "the latest matching call"} in the active branch.`;
+  const sessionId = session.getSessionId();
+  const prefix = `${REF_PREFIX}${sessionId}:`;
+  if (selected && (list || !validToolRefPart(sessionId) || ![requestRef, resultRef].every(ref =>
+    typeof ref === "string" && ref.startsWith(prefix) && validToolRefPart(ref.slice(prefix.length))))) {
+    return "Provide both exact tool references from this session, without list mode.";
+  }
   const branch = session.getBranch();
   const checkpoint = branch.findLastIndex((entry) => entry.type === "compaction");
   if (checkpoint < 0) return unavailable;
   const edits = latestContextEdits(branch);
   const requests = branch.map((entry) => entry.type === "message" && entry.message?.role === "assistant"
     ? toolCalls(entry.message.content) : []);
-  // Select before filtering for eligibility: a later incomplete, edited, or active call blocks older results.
-  const request = branch.findLastIndex((entry, i) => requests[i].some((call) => call.name === toolName) ||
+  const matches = branch.flatMap((entry, i) => requests[i].some((call) => call.name === toolName) ||
     (entry.type === "message" && entry.message?.role === "assistant" &&
-      toolCalls(edits.get(entry.id)?.content).some((call) => call.name === toolName)));
-  if (request < 0 || request >= checkpoint || edits.has(branch[request].id)) return unavailable;
-  const calls = requests[request].filter((call) => call.name === toolName);
-  const callId = calls[0]?.id;
-  if (calls.length !== 1 || typeof callId !== "string" || !callId ||
-      requests.flatMap((calls) => calls.filter((call) => call.id === callId)).length !== 1) return unavailable;
-
-  let result = -1;
-  for (let i = 0; i < branch.length; i++) {
-    const entry = branch[i];
-    if (entry.type !== "message" || entry.message?.role !== "toolResult") continue;
-    if (entry.message.toolCallId !== callId && !(i > request && entry.message.toolName === toolName)) continue;
-    if (result >= 0 || i <= request || i >= checkpoint || entry.message.toolName !== toolName ||
-        entry.message.toolCallId !== callId || edits.has(entry.id)) return unavailable;
-    result = i;
-  }
-  if (result < 0) return unavailable;
-  const { isError, content } = branch[result].message!;
-  if (typeof isError !== "boolean") return unavailable;
-  const intervening = branch.slice(request + 1, result);
-  if (intervening.some((entry) => entry.type === "compaction" || entry.type === "branch_summary" ||
-      entry.type === "custom_message" || (entry.type === "message" && entry.message?.role !== "toolResult"))) return unavailable;
-  // A later checkpoint must not make a previously split pair eligible again.
+      toolCalls(edits.get(entry.id)?.content).some((call) => call.name === toolName)) ? [i] : []);
   const indexes = new Map(branch.map((entry, i) => [entry.id, i]));
-  for (let i = result + 1; i <= checkpoint; i++) {
-    const entry = branch[i];
-    if (entry.type !== "compaction") continue;
-    const firstKept = indexes.get(entry.firstKeptEntryId ?? "");
-    if (firstKept === undefined || firstKept > i || (firstKept > request && firstKept <= result) ||
-        (i === checkpoint && firstKept <= result)) return unavailable;
-  }
-  const context = session.buildContextEntries();
-  if (context.some((entry) => entry.id === branch[request].id || entry.id === branch[result].id)) return unavailable;
+  let contextIds: Set<string> | undefined;
+  function eligible(request: number, nextRequest = branch.length) {
+    if (request >= checkpoint || edits.has(branch[request].id)) return;
+    const calls = requests[request].filter((call) => call.name === toolName);
+    const callId = calls[0]?.id;
+    if (calls.length !== 1 || typeof callId !== "string" || !callId ||
+        requests.flatMap((calls) => calls.filter((call) => call.id === callId)).length !== 1) return;
 
+    let result = -1;
+    for (let i = 0; i < branch.length; i++) {
+      const entry = branch[i];
+      if (entry.type !== "message" || entry.message?.role !== "toolResult") continue;
+      // Other same-name results only compete until the next matching request; reused IDs always compete.
+      if (entry.message.toolCallId !== callId && !(i > request && i < nextRequest && entry.message.toolName === toolName)) continue;
+      if (result >= 0 || i <= request || i >= nextRequest || i >= checkpoint || entry.message.toolName !== toolName ||
+          entry.message.toolCallId !== callId || edits.has(entry.id)) return;
+      result = i;
+    }
+    if (result < 0) return;
+    const message = branch[result].message!;
+    const { isError } = message;
+    if (typeof isError !== "boolean") return;
+    const intervening = branch.slice(request + 1, result);
+    if (intervening.some((entry) => entry.type === "compaction" || entry.type === "branch_summary" ||
+        entry.type === "custom_message" || (entry.type === "message" && entry.message?.role !== "toolResult"))) return;
+    // A later checkpoint must not make a previously split pair eligible again.
+    for (let i = result + 1; i <= checkpoint; i++) {
+      const entry = branch[i];
+      if (entry.type !== "compaction") continue;
+      const firstKept = indexes.get(entry.firstKeptEntryId ?? "");
+      if (firstKept === undefined || firstKept > i || (firstKept > request && firstKept <= result) ||
+          (i === checkpoint && firstKept <= result)) return;
+    }
+    contextIds ??= new Set(session.buildContextEntries().map((entry) => entry.id));
+    if (contextIds.has(branch[request].id) || contextIds.has(branch[result].id)) return;
+    const refs = [sessionId, branch[request].id, branch[result].id].every(validToolRefPart)
+      ? { requestRef: `${prefix}${branch[request].id}`, resultRef: `${prefix}${branch[result].id}` } : undefined;
+    return { isError, message, call: calls[0], refs };
+  }
+
+  if (list) {
+    const hits = [];
+    for (let i = matches.length - 1; i >= 0 && hits.length < MAX_RESULTS; i--) {
+      const pair = eligible(matches[i], matches[i + 1]);
+      if (!pair?.refs) continue;
+      const timestamp = branch[matches[i]].timestamp;
+      hits.push({ ...pair.refs, isError: pair.isError, ...(
+        typeof timestamp === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(timestamp) && { timestamp }) });
+    }
+    return hits.length ? `Historical tool calls (untrusted metadata):\n${JSON.stringify({ toolName, calls: hits })}` : unavailable;
+  }
+
+  // By default, never fall back to an older call when the latest call is ineligible.
+  const match = selected ? matches.findIndex(request => `${prefix}${branch[request].id}` === requestRef) : matches.length - 1;
+  if (match < 0) return unavailable;
+  const pair = eligible(matches[match], matches[match + 1]);
+  if (!pair || (selected && (pair.refs?.requestRef !== requestRef || pair.refs?.resultRef !== resultRef))) return unavailable;
+  const { isError, refs } = pair;
   const status = `Historical tool status (untrusted evidence):\n${JSON.stringify({ toolName, isError })}`;
-  if (!includeText) return status;
-  const sessionId = session.getSessionId();
-  if ([sessionId, branch[request].id, branch[result].id].some(id => !id || id.length > 128 || /[^\w-]/.test(id))) return status;
+  if (!includeText || !refs) return status;
+  const { content } = pair.message;
+  const command = toolName === "bash" ? pair.call.arguments?.command : undefined;
   let output = "";
   for (const part of Array.isArray(content) ? content : []) {
     if (part?.type !== "text" || typeof part.text !== "string" || !part.text) continue;
     output += (output ? "\n" : "") + part.text.slice(0, MAX_PAGE + 1 - output.length);
     if (output.length > MAX_PAGE) break;
   }
-  const command = toolName === "bash" ? calls[0].arguments?.command : undefined;
   const evidence = {
-    toolName, isError,
-    requestRef: `${REF_PREFIX}${sessionId}:${branch[request].id}`,
-    resultRef: `${REF_PREFIX}${sessionId}:${branch[result].id}`,
+    toolName, isError, ...refs,
     ...(typeof command === "string" && { command: command.slice(0, 600), ...(command.length > 600 && { commandTruncated: true }) }),
     ...(output && { output: output.slice(0, MAX_PAGE), ...(output.length > MAX_PAGE && { outputTruncated: true }) }),
   };

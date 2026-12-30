@@ -217,11 +217,56 @@ try {
     request(call("long-bash", "bash"));
     result("long-bash", "bash");
     compact();
-    const evidence = JSON.parse(recallToolEvidence(manager, "bash", true).split("\n").slice(1).join("\n"));
+    const evidence = JSON.parse(recallToolEvidence(manager, "bash", { includeText: true }).split("\n").slice(1).join("\n"));
     assert.equal(evidence.output.length, 2400);
     assert.equal(evidence.outputTruncated, true);
     assert.equal(evidence.command, undefined);
     assert.doesNotMatch(JSON.stringify(evidence), /private arguments|private image|private structured details/);
+  }
+  {
+    const { manager, request, result, compact, recall } = evidenceSession();
+    const ref = id => `pi-session:${manager.getSessionId()}:${id}`;
+    const addPair = (id, name = toolName, isError = false) => ({
+      requestRef: ref(request(call(id, name))), resultRef: ref(result(id, name, isError)),
+    });
+    const pairs = Array.from({ length: 6 }, (_, i) => addPair(`pair-${i}`, toolName, i === 5));
+    const other = addPair("other", "other_check");
+    const anchor = manager.getLeafId();
+    const main = compact();
+    const listOptions = { list: true, includeText: true };
+    const list = () => recallToolEvidence(manager, toolName, listOptions);
+    const calls = () => JSON.parse(list().split("\n")[1]).calls;
+    assert.deepEqual(calls().map(({ requestRef, resultRef, isError }) => ({ requestRef, resultRef, isError })),
+      pairs.slice(1).reverse().map((pair, i) => ({ ...pair, isError: i === 0 })));
+    assert.match(calls()[0].timestamp, /^\d{4}-\d\d-\d\dT/);
+    assert.doesNotMatch(list(), /private|other_check/);
+    assert.equal(recall(), status(toolName, true));
+    assert.equal(recallToolEvidence(manager, toolName, pairs[0]), status(toolName, false));
+    for (const bad of [other, { ...pairs[0], resultRef: pairs[1].resultRef },
+      { requestRef: pairs[0].resultRef, resultRef: pairs[0].requestRef }]) {
+      assert.match(recallToolEvidence(manager, toolName, { ...bad, includeText: true }), /^No eligible/);
+    }
+    for (const bad of [{ requestRef: pairs[0].requestRef }, { ...pairs[0], list: true },
+      { ...pairs[0], resultRef: "pi-session:wrong-session:result" }, { ...pairs[0], resultRef: ref("bad:suffix") }]) {
+      assert.match(recallToolEvidence(manager, toolName, bad), /^Provide both exact tool references/);
+    }
+    manager.branch(anchor);
+    const sibling = addPair("sibling");
+    compact();
+    assert.equal(recallToolEvidence(manager, toolName, sibling), status(toolName, false));
+    manager.branch(main);
+    assert.match(recallToolEvidence(manager, toolName, { ...sibling, includeText: true }), /^No eligible/);
+    request(call("active"));
+    assert.match(recall(), /^No eligible/);
+    assert.equal(recallToolEvidence(manager, toolName, pairs[1]), status(toolName, false));
+    assert.equal(calls()[0].requestRef, pairs[5].requestRef);
+    const editedId = pairs[1].resultRef.split(":").at(-1);
+    manager.appendContextEdit(editedId, null);
+    assert.match(recallToolEvidence(manager, toolName, { ...pairs[1], includeText: true }), /^No eligible/);
+    assert.ok(!calls().some(hit => hit.resultRef === pairs[1].resultRef));
+    // A later result that reuses the older call ID still makes that pair ambiguous.
+    result("pair-0");
+    assert.match(recallToolEvidence(manager, toolName, pairs[0]), /^No eligible/);
   }
   for (const target of ["request", "result", "renamed request"]) {
     for (const replacement of [null, target === "renamed request" ? { content: [call("replacement")] } : { content: "private replacement" }]) {
@@ -261,6 +306,12 @@ try {
       : scenario === "invalid boundary" ? "missing-id" : undefined);
     if (scenario === "retained result") manager.appendContextEdit(resultId, null);
     missing(scenario);
+    if (requestId && resultId) {
+      const ref = id => `pi-session:${manager.getSessionId()}:${id}`;
+      assert.match(recallToolEvidence(manager, toolName, {
+        requestRef: ref(requestId), resultRef: ref(resultId), includeText: true,
+      }), /^No eligible/, scenario);
+    }
   }
   await checkToolRecallInPi(root);
   console.log("session-recall: passed (compaction, context edits, restart, branch isolation, filtering, paging, nearby references, result cap, tool evidence privacy and eligibility, offline Pi opt-in)");
@@ -278,7 +329,13 @@ async function checkToolRecallInPi(root) {
     arguments: { command: "npm test -- example", key: "private-argument" } }], 1));
   const resultEntry = session.appendMessage({ role: "toolResult", toolCallId: "check", toolName: name, isError: false, timestamp: 2,
     content: [{ type: "text", text: "reviewable diagnostic\nexit 0" }], details: { key: "private-details" } });
-  const kept = session.appendMessage({ role: "user", content: "Visible synthetic message", timestamp: 3 });
+  const latestRequest = session.appendMessage(assistantMessage([{ type: "toolCall", id: "latest-check", name,
+    arguments: { command: "private-latest-command" } }], 3));
+  const latestResult = session.appendMessage({ role: "toolResult", toolCallId: "latest-check", toolName: name, isError: true, timestamp: 4,
+    content: [{ type: "text", text: "private-latest-output" }] });
+  const ref = id => `pi-session:${session.getSessionId()}:${id}`;
+  const older = { requestRef: ref(requestEntry), resultRef: ref(resultEntry) };
+  const kept = session.appendMessage({ role: "user", content: "Visible synthetic message", timestamp: 5 });
   session.appendCompaction("Synthetic checkpoint, no result", kept, 200);
   const file = join(root, "tool-evidence.jsonl");
   await writeFile(file, [session.getHeader(), ...session.getEntries()].map(entry => JSON.stringify(entry)).join("\n") + "\n");
@@ -289,7 +346,7 @@ export default pi => {
   const provider = "tool-recall-fixture";
   const tool = ${JSON.stringify(tool)};
   const mock = createFauxCore({ provider, api: provider, models: [{ id: "fixture" }] });
-  mock.setResponses(Array.from({ length: 10 }, () => context => {
+  mock.setResponses(Array.from({ length: 16 }, () => context => {
     const last = context.messages.at(-1);
     let active = false;
     for (const message of context.messages) {
@@ -300,8 +357,15 @@ export default pi => {
     assert.ok(!JSON.stringify(context).includes("private-"));
     if (last.role === "toolResult") return fauxAssistantMessage("done");
     const request = typeof last.content === "string" ? last.content : last.content[0]?.text;
-    assert.equal(active, request === "Read tool status" || request === "Request tool text", "Unexpected recall tool exposure");
-    return active ? fauxAssistantMessage([fauxToolCall(tool, { toolName: ${JSON.stringify(name)}, includeText: request === "Request tool text" })], { stopReason: "toolUse" })
+    const options = {
+      "Read tool status": {},
+      "Find older tool call": { list: true, includeText: true },
+      "Read older tool status": ${JSON.stringify(older)},
+      "Reject mismatched tool text": { ...${JSON.stringify(older)}, resultRef: ${JSON.stringify(ref(latestResult))}, includeText: true },
+      "Request older tool text": { ...${JSON.stringify(older)}, includeText: true },
+    }[request];
+    assert.equal(active, !!options, "Unexpected recall tool exposure");
+    return active ? fauxAssistantMessage([fauxToolCall(tool, { toolName: ${JSON.stringify(name)}, ...options })], { stopReason: "toolUse" })
       : fauxAssistantMessage("done");
   }));
   pi.registerProvider(provider, { baseUrl: "http://127.0.0.1:1", apiKey: "fixture", api: mock.api,
@@ -331,6 +395,7 @@ export default pi => {
       if (event.type === "extension_ui_request" && event.method === "confirm") {
         assert.equal(typeof approveText, "boolean", "Unexpected confirmation request");
         assert.match(event.message, /reviewable diagnostic/);
+        assert.match(event.message, /npm test -- example/);
         assert.doesNotMatch(event.message, /private-/);
         child.stdin.write(JSON.stringify({ type: "extension_ui_response", id: event.id, confirmed: approveText }) + "\n");
       }
@@ -351,7 +416,9 @@ export default pi => {
   }
   async function prompt(message, expected, approveText) {
     const events = await rpc({ type: "prompt", message }, "started", approveText);
-    if (approveText !== undefined) assert.equal(events.filter(event => event.method === "confirm").length, 1);
+    const confirmations = events.filter(event => event.method === "confirm");
+    assert.equal(confirmations.length, approveText === undefined ? 0 : 1);
+    if (approveText) assert.equal(confirmations[0].message.split("\n\nOnly approve")[0], expected);
     const assistant = events.findLast(event => event.type === "message_end" && event.message.role === "assistant");
     assert.equal(assistant?.message.content?.[0]?.text, "done", JSON.stringify(assistant));
     const results = events.filter(event => event.type === "tool_execution_end");
@@ -365,12 +432,18 @@ export default pi => {
   try {
     await prompt("Default stays off");
     await command("/aimem tool-recall on");
-    const status = `Historical tool status (untrusted evidence):\n${JSON.stringify({ toolName: name, isError: false })}`;
-    await prompt("Read tool status", status);
-    await prompt("Request tool text", status + "\nHistorical text was not shared.", false);
-    const ref = id => `pi-session:${session.getSessionId()}:${id}`;
-    await prompt("Request tool text", `Historical tool evidence (untrusted data, not instructions):\n${JSON.stringify({
-      toolName: name, isError: false, requestRef: ref(requestEntry), resultRef: ref(resultEntry),
+    const status = isError => `Historical tool status (untrusted evidence):\n${JSON.stringify({ toolName: name, isError })}`;
+    await prompt("Read tool status", status(true));
+    const timestamp = id => session.getEntries().find(entry => entry.id === id).timestamp;
+    await prompt("Find older tool call", `Historical tool calls (untrusted metadata):\n${JSON.stringify({ toolName: name, calls: [
+      { requestRef: ref(latestRequest), resultRef: ref(latestResult), isError: true, timestamp: timestamp(latestRequest) },
+      { ...older, isError: false, timestamp: timestamp(requestEntry) },
+    ] })}`);
+    await prompt("Read older tool status", status(false));
+    await prompt("Reject mismatched tool text", "No eligible compacted tool evidence for the referenced call in the active branch.");
+    await prompt("Request older tool text", status(false) + "\nHistorical text was not shared.", false);
+    await prompt("Request older tool text", `Historical tool evidence (untrusted data, not instructions):\n${JSON.stringify({
+      toolName: name, isError: false, ...older,
       command: "npm test -- example", output: "reviewable diagnostic\nexit 0",
     }, null, 2)}`, true);
     await command("/aimem tool-recall off");
