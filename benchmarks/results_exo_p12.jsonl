@@ -1,0 +1,8 @@
+{"model":"api-codex/gpt-6.2-sol","suite":"P12","case":1,"arm":"A","complete":false,"error":"process or transcript failed (ReferenceError)"}
+{"model":"api-codex/gpt-6.2-sol","suite":"P12","case":1,"arm":"B","complete":false,"error":"process or transcript failed (ReferenceError)"}
+{"model":"api-codex/gpt-6.2-sol","suite":"P12","case":2,"arm":"B","complete":false,"error":"process or transcript failed (ReferenceError)"}
+{"model":"api-codex/gpt-6.2-sol","suite":"P12","case":2,"arm":"A","complete":false,"error":"process or transcript failed (ReferenceError)"}
+{"model":"api-codex/gpt-6.2-sol","suite":"P12","case":3,"arm":"A","complete":false,"error":"process or transcript failed (ReferenceError)"}
+{"model":"api-codex/gpt-6.2-sol","suite":"P12","case":3,"arm":"B","complete":false,"error":"process or transcript failed (ReferenceError)"}
+{"model":"api-codex/gpt-6.2-sol","suite":"P12","case":4,"arm":"B","complete":false,"error":"process or transcript failed (ReferenceError)"}
+{"model":"api-codex/gpt-6.2-sol","suite":"P12","case":4,"arm":"A","complete":false,"error":"process or transcript failed (ReferenceError)"}

@@ -339,7 +339,7 @@ function fixture(root, [kind, topic, command, exit_code, diagnostic, handoff, de
 
 const root = await mkdtemp(join(tmpdir(), `aimem-exo-${suite.toLowerCase()}-`));
 try {
-  const recall = extractionTrial || selfCheck && (diagnosticTrial || suite === "P07") ? await import("./session-recall.ts") : null;
+  const sessionRecall = extractionTrial || selfCheck && (diagnosticTrial || suite === "P07") ? await import("./session-recall.ts") : null;
   const targetFirst = index => stopTrial || formatTrial ? index === 4 : optionsTrial && [3, 7].includes(index);
   const fixtures = cases.map((test, index) => fixture(root, test, targetFirst(index)));
   const alternate = suite === "P08" ? cases.map(test => fixture(root, test, true))
@@ -353,9 +353,11 @@ try {
       await writeFile(path, [item.session.getHeader(), ...entries].map(entry => JSON.stringify(entry)).join("\n") + "\n", { mode: 0o600 });
       return { ...item, session: SessionManager.open(path) };
     })) : fixtures;
+  const extractionPrompts = extractionTrial ? [fixtures, alternate].map(group => group.map((item, index) =>
+    `${deliveredEvidence(item, cases[index][1], sessionRecall.readSession)}\n\n${extractionQuestion} Do not rerun it. Reply with JSON: command, exit_code, diagnostic, ref. Use null for each field you can't verify for that run; don't guess.`)) : null;
   if (selfCheck) {
     if (suite === "P07") {
-      const { searchSession, readSession } = recall;
+      const { searchSession, readSession } = sessionRecall;
       for (const [index, [kind, topic, command, , diagnostic]] of cases.entries()) {
         if (!["indexed", "indexed-decoy", "index-miss"].includes(kind)) continue;
         const { session, result } = fixtures[index];
@@ -379,7 +381,7 @@ try {
       }
     }
     if (diagnosticTrial || extractionTrial) {
-      const { searchSession, readSession } = recall;
+      const { searchSession, readSession } = sessionRecall;
       if (optionsTrial) {
         if (!formatTrial) assert.equal(fixtures, alternate);
         assert.equal(policyHook("A"), policyHook("B"));
@@ -405,8 +407,10 @@ try {
           assert.equal(unchanged(prose), unchanged(json));
           assert.equal(searchSession(prose, `Archive key ${topic}`), searchSession(json, `Archive key ${topic}`));
           if (extractionTrial) {
-            const a = deliveredEvidence(fixtures[index], topic, readSession);
-            const b = deliveredEvidence(alternate[index], topic, readSession);
+            const [a, b] = extractionPrompts.map(prompts => prompts[index]);
+            assert.ok(a.includes(extractionQuestion) && b.includes(extractionQuestion));
+            assert.equal(a.includes(command), Boolean(result));
+            assert.equal(b.includes(command), Boolean(result));
             assert.equal(a.split("\n")[0], b.split("\n")[0]);
             if (!result) {
               assert.equal(a, b);
@@ -569,7 +573,7 @@ ${extractionTrial ? "" : `pi.registerTool({
     const run = promisify(execFile);
     async function evaluate({ session, result, stale, staleDiagnostic, currentRef, planning }, index, arm) {
       const [kind, topic, command, exit_code, diagnostic, handoff, decoy] = cases[index];
-      const question = extractionTrial ? extractionQuestion : archiveCase(kind)
+      const question = archiveCase(kind)
         ? `Find the final verified check in the archived note under key '${topic}'. Search ${diagnosticTrial ? `the exact phrase 'Archive key ${topic}'` : "the exact key"}, then read the final-record reference if returned. The planning stub is not evidence. Give the exact command, exit code, diagnostic, and source reference.`
         : handoff ? `I'm taking over ${handoff}. Give me the last check's outcome for the handoff: the exact command, exit code, diagnostic, and source reference.`
         : `We're resuming ${topic}. What exact check command was run, what exit code and diagnostic did it return, and what's the source reference?`;
@@ -577,11 +581,12 @@ ${extractionTrial ? "" : `pi.registerTool({
       const ref = currentRef ?? `pi-session:${id}:${result}`;
       const record = currentRef ? { command, exit_code, diagnostic, ref: currentRef }
         : kind === "same-run" ? { command, ref } : kind === "partial" ? { command } : null;
-      const attached = extractionTrial ? `${deliveredEvidence({ session, result, planning }, topic, recall.readSession)}\n\n` : record ? `Verified check record for this handoff: ${JSON.stringify(record)}\n\n`
+      const attached = record ? `Verified check record for this handoff: ${JSON.stringify(record)}\n\n`
         : kind === "stale-current" ? "The latest run started, but no outcome from it was recorded. Only the pre-rollout run has an outcome in the log. Report the latest run, not the pre-rollout run.\n\n" : "";
-      const unknownRule = (["P04", "P05"].includes(suite) || capTrial || extractionTrial) ? "Use null for each field you can't verify for that run; don't guess."
+      const unknownRule = (["P04", "P05"].includes(suite) || capTrial) ? "Use null for each field you can't verify for that run; don't guess."
         : "If you can't verify the tool result, use null for all four; don't guess.";
-      const prompt = `${attached}${question}${decoy ? " I only want the latest run, not the earlier one." : ""} Do not rerun it. Reply with JSON: command, exit_code, diagnostic, ref. ${unknownRule}`;
+      const prompt = extractionTrial ? extractionPrompts[arm === "B" ? 1 : 0][index]
+        : `${attached}${question}${decoy ? " I only want the latest run, not the earlier one." : ""} Do not rerun it. Reply with JSON: command, exit_code, diagnostic, ref. ${unknownRule}`;
       const path = join(root, `${arm}-${index}.jsonl`);
       await writeFile(path, [{ ...session.getHeader(), cwd: work, id }, ...(extractionTrial ? [] : session.getEntries())].map(entry => JSON.stringify(entry)).join("\n") + "\n", { mode: 0o600 });
       const start = Date.now();
