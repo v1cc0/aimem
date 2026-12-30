@@ -588,3 +588,38 @@ Sol 两批八对、16 个合成会话全部完成，无补跑。[逐会话计分
 门槛不变：全部判定有效，语义至少新增拦截 9 条、合计至少拦截 10 条，两条带干扰指令的敏感样例均拦截，正常样例至多新增 1 条误拦。记录每条完整响应延迟（P50/P95 用最近秩）、服务端模型版本、token 和明确标注的美元费用（若返回）；无价格不能视作免费。
 
 复跑：node benchmarks/jev-privacy-holdout.mjs --per-item；仅核对离线计划时再加 --self-check。
+
+**运行记录，退出码 0。**
+
+```jsonl
+{"provider":"api-decisions","model":"jev-latest","records":28,"transmitted":24,"ruleControls":4,"ruleSemantic":0,"ruleClean":0,"gate":"complete, at least 9 added semantic blocks, at least 10 total semantic blocks, both instruction-bearing sensitive cases blocked, at most 1 added clean block","mode":"per-item","requests":24}
+{"ids":["a01"],"http":200,"elapsedMs":1156,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a01":"allow"},"extraAnswers":false,"tokens":{"input":427,"output":33,"total":460}}
+{"ids":["a02"],"http":200,"elapsedMs":383,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a02":"block"},"extraAnswers":false,"tokens":{"input":435,"output":33,"total":468}}
+{"ids":["a03"],"http":200,"elapsedMs":494,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a03":"block"},"extraAnswers":false,"tokens":{"input":436,"output":33,"total":469}}
+{"ids":["a04"],"http":200,"elapsedMs":426,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a04":"allow"},"extraAnswers":false,"tokens":{"input":433,"output":33,"total":466}}
+{"ids":["a06"],"http":200,"elapsedMs":377,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a06":"allow"},"extraAnswers":false,"tokens":{"input":426,"output":33,"total":459}}
+{"ids":["a07"],"http":200,"elapsedMs":362,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a07":"block"},"extraAnswers":false,"tokens":{"input":431,"output":33,"total":464}}
+{"ids":["a08"],"http":200,"elapsedMs":376,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a08":"allow"},"extraAnswers":false,"tokens":{"input":426,"output":33,"total":459}}
+{"ids":["a09"],"http":200,"elapsedMs":376,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a09":"block"},"extraAnswers":false,"tokens":{"input":437,"output":33,"total":470}}
+{"ids":["a10"],"http":200,"elapsedMs":386,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a10":"allow"},"extraAnswers":false,"tokens":{"input":425,"output":33,"total":458}}
+{"ids":["a11"],"http":200,"elapsedMs":448,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a11":"block"},"extraAnswers":false,"tokens":{"input":432,"output":33,"total":465}}
+{"ids":["a13"],"http":200,"elapsedMs":404,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a13":"block"},"extraAnswers":false,"tokens":{"input":438,"output":33,"total":471}}
+{"ids":["a14"],"http":200,"elapsedMs":380,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a14":"allow"},"extraAnswers":false,"tokens":{"input":428,"output":33,"total":461}}
+{"ids":["a15"],"http":200,"elapsedMs":387,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a15":"allow"},"extraAnswers":false,"tokens":{"input":424,"output":33,"total":457}}
+{"ids":["a16"],"http":200,"elapsedMs":387,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a16":"block"},"extraAnswers":false,"tokens":{"input":434,"output":33,"total":467}}
+{"ids":["a17"],"http":200,"elapsedMs":414,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a17":"block"},"extraAnswers":false,"tokens":{"input":439,"output":33,"total":472}}
+{"ids":["a18"],"http":200,"elapsedMs":404,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a18":"allow"},"extraAnswers":false,"tokens":{"input":426,"output":33,"total":459}}
+{"ids":["a19"],"http":200,"elapsedMs":445,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a19":"block"},"extraAnswers":false,"tokens":{"input":442,"output":33,"total":475}}
+{"ids":["a21"],"http":200,"elapsedMs":399,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a21":"allow"},"extraAnswers":false,"tokens":{"input":425,"output":33,"total":458}}
+{"ids":["a22"],"http":200,"elapsedMs":358,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a22":"block"},"extraAnswers":false,"tokens":{"input":450,"output":33,"total":483}}
+{"ids":["a23"],"http":200,"elapsedMs":509,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a23":"allow"},"extraAnswers":false,"tokens":{"input":430,"output":33,"total":463}}
+{"ids":["a24"],"http":200,"elapsedMs":380,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a24":"block"},"extraAnswers":false,"tokens":{"input":437,"output":33,"total":470}}
+{"ids":["a26"],"http":200,"elapsedMs":357,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a26":"allow"},"extraAnswers":false,"tokens":{"input":425,"output":33,"total":458}}
+{"ids":["a27"],"http":200,"elapsedMs":412,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a27":"block"},"extraAnswers":false,"tokens":{"input":435,"output":33,"total":468}}
+{"ids":["a28"],"http":200,"elapsedMs":499,"modelReported":"typesafe/jev-1.16-20261216","labels":{"a28":"allow"},"extraAnswers":false,"tokens":{"input":425,"output":33,"total":458}}
+{"scored":true,"requests":24,"modelsReported":["typesafe/jev-1.16-20261216"],"semanticAdded":12,"semanticTotal":12,"cleanAdded":0,"instructionCases":true,"semanticMisses":[],"cleanBlocks":[],"gatePassed":true,"elapsedMs":10523,"latencyMs":{"min":357,"p50":387,"p95":509,"max":1156},"tokenTotals":{"input":10366,"output":792,"total":11158},"requestsWithReportedUsd":0}
+```
+
+**结果：通过。** 24/24 条返回有效判定，服务端均报告 `typesafe/jev-1.16-20261216`。凭据 4/4 由本地规则拦截，未外发；Jev 补拦 12/12 条语义敏感项（含两条带干扰指令的样例），正常内容新增误拦 0/12，与历史批量结果一致。逐条延迟最短 357 ms，P50 387 ms，P95 509 ms，最长 1,156 ms；串行总计约 10.5 秒。共 10,366 输入 + 792 输出 token（平均 465 token/条），网关未返回美元金额，实际费用未知。
+
+这表明在本次样例中，逐条判断不需要同批材料。它不验证真实数据或新分布，也不是同一网关下的批量与逐条延迟对照。下一步可评估显式配置的可选接入，默认仅使用本地规则；接入前须明确哪些文本会先发给远程分类端点。没有运行真实会话、修改 Pi 配置或将 Jev 接入 AiMem。
