@@ -11,6 +11,7 @@
   "keywords": ["pi-package", "aimem", "memory", "mcp"],
   "files": [
     "pi/aimem-memory.ts",
+    "pi/privacy-classifier.ts",
     "pi/fastforward.ts",
     "pi/inspect.ts",
     "pi/local-mcp.ts",

@@ -116,6 +116,18 @@ AiMem checks the text it handles before saving an experience card, returning rec
 
 This is a local heuristic, not a privacy guarantee. It does not inspect every Pi message, change tool execution, scan environment values, or clean old databases and session files. Unrecognized credentials, encoded values, private code, and personal data may still pass. Ordinary text can also be skipped. Avoid running tools on secrets in a session whose output can reach a model.
 
+### Optional Jev check for new experience cards
+
+AiMem uses only local rules unless you explicitly enable this check. Register a classifier under the `api-decisions` provider in Pi's `models.json`: the model entry needs `"id": "jev-latest"`, `"type": "classifier"`, `"api": "typesafe-system-one"`, and `"contextWindow": 64000`. Use your System One base URL without the final `/systemone` path, and configure credentials through Pi. Then start Pi with:
+
+```bash
+AIMEM_PRIVACY_CLASSIFIER=api-decisions/jev-latest pi
+```
+
+Registering a classifier alone does not enable this check. Unset the variable and restart Pi to use only local rules. When enabled, AiMem sends just the candidate card text after local validation, not the repository path, transcript, raw tool output, Git patch, search results, or existing records. **The configured service receives that text before it can decide whether to block it.** Use only an endpoint you trust for that data; local filtering can miss sensitive details.
+
+AiMem saves the card only after a valid allow decision. If the selector is incorrect, the classifier is missing, the request exceeds 2.5 seconds, or the response is invalid or inconclusive, AiMem skips that save without prompting, retrying, or using a fallback model. Normal agent work, recall, and Git archiving continue. `/aimem off` stops new checks and saves, but cannot retract a request the endpoint already received.
+
 ## Move Codes databases between machines
 
 Close Pi and other writers before exporting. Use `aimem codes merge` with one input to make a standalone snapshot on each machine; copy the **output**, not the active database's main file, which may be missing changes still in the WAL. Keep the files in a private directory. The format marker identifies the data, but does not encrypt, authenticate, or sanitize it.

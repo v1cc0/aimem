@@ -59,12 +59,14 @@ def check(root: Path, pi: str, aimem: str) -> None:
                    source_file=str(repo.resolve()), added_by="aimem-pi")["added"] is True
 
     def run(repo, commands, database=db, pick=None, attached=None, codes_db=None, profile=agent,
-            model=None):
+            model=None, privacy_classifier=None):
         args = [pi, "--offline", "--mode", "rpc", "--no-session", "--no-approve",
                 "--agent-dir", str(profile)]
         if model:
             args += ["--model", model]
         run_env = dict(env)
+        if privacy_classifier:
+            run_env["AIMEM_PRIVACY_CLASSIFIER"] = privacy_classifier
         if database is None:
             del run_env["AIMEM_DB_PATH"]
         else:
@@ -392,6 +394,12 @@ def check(root: Path, pi: str, aimem: str) -> None:
     assert json.loads(settings_path.read_text())[str(other)]["capture"]["head"] == disabled_head and auto_drawers() == 2
 
     requests = []
+    classifier_requests = []
+    classifier_cases = {
+        "Allow a fixture card": ("Keep a retry fixture next to its isolated smoke test.", "allow"),
+        "Block a fixture card": ("The private fixture roster links Jo Test to a medical appointment.", "block"),
+        "Reject a fixture on classifier failure": ("Use the isolated fixture to assess the cold cache.", None),
+    }
     scoped_lesson = "Use the synthetic fixture before retrying the isolated lookup."
     headless_lesson = "Run the synthetic smoke check before enabling its fallback."
     mcp_prefix = "mcp__aimem_local_coding_memory__aimem_"
@@ -399,6 +407,24 @@ def check(root: Path, pi: str, aimem: str) -> None:
     class ScriptedModel(BaseHTTPRequestHandler):
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/v1/systemone":
+                classifier_requests.append(request)
+                assert request.keys() == {"model", "state", "questions"}, request
+                assert request["model"] == "jev-latest" and request["state"].keys() == {"card"}, request
+                question = request["questions"]["privacy"]
+                assert question["type"] == "choice" and set(question["criteria"]) == {"allow", "block"}, question
+                choice = dict(classifier_cases.values())[request["state"]["card"]]
+                if choice is None:
+                    self.send_error(503)
+                    return
+                answer = {"type": "choice", "choice": choice,
+                          "probabilities": {"allow": float(choice == "allow"), "block": float(choice == "block")},
+                          "confidence": 1}
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"answers": {"privacy": answer}}).encode())
+                return
             requests.append(request)
             last_user = next(message["content"] for message in reversed(request["messages"]) if message["role"] == "user")
             results = [message for message in request["messages"] if message["role"] == "tool"]
@@ -424,6 +450,8 @@ def check(root: Path, pi: str, aimem: str) -> None:
                     ("add_drawer", {"content": f"  {scoped_lesson}  ", **spoofed}),
                     ("add_drawer", {"content": "second fixture must not persist", **spoofed}),
                 ]
+            elif case := next((pair for prompt, pair in classifier_cases.items() if prompt in str(last_user)), None):
+                steps = [("status", {}), ("add_drawer", {"content": case[0], "wing": "ignored", "room": "ignored"})]
             elif headless_prompt in str(last_user):
                 if not results:
                     auto_commit(auto, "Archive synthetic headless commit at agent settle")
@@ -448,6 +476,9 @@ def check(root: Path, pi: str, aimem: str) -> None:
         (fresh_agent / "models.json").write_text(json.dumps({"providers": {"fixture": {
             "baseUrl": f"http://127.0.0.1:{server.server_port}/v1", "api": "openai-completions", "apiKey": "fake-key",
             "models": [{"id": "scripted"}],
+        }, "api-decisions": {
+            "baseUrl": f"http://127.0.0.1:{server.server_port}/v1", "apiKey": "fake-key",
+            "models": [{"id": "jev-latest", "type": "classifier", "api": "typesafe-system-one", "contextWindow": 64000, "input": ["text"]}],
         }}}))
         (fresh_agent / "mcp.json").write_text(json.dumps({"mcpServers": {"unrelated": {
             "command": aimem, "args": ["--mcp", "--plain", "--db-path", str(root / "unrelated.db")],
@@ -486,7 +517,9 @@ def check(root: Path, pi: str, aimem: str) -> None:
             pick=decline_safe_inspect, attached=inspected)
         assert not inspected
         privacy_messages = []
-        run(original, [privacy_prompt], profile=fresh_agent, model="fixture/scripted", attached=privacy_messages)
+        run(original, [privacy_prompt], profile=fresh_agent, model="fixture/scripted", attached=privacy_messages,
+            privacy_classifier="api-decisions/jev-latest")
+        assert not classifier_requests  # Local filtering rejected the card before the provider could see it.
         search_result = next(msg for msg in privacy_messages if msg.get("toolName") == mcp_prefix + "search")
         search_text = search_result["content"][0]["text"]
         assert not search_result["isError"] and "aimemhiddenonly" not in search_text and fake_token not in search_text, search_result
@@ -518,11 +551,22 @@ def check(root: Path, pi: str, aimem: str) -> None:
         assert auto_drawers() == 4  # One saved experience plus the one new archived commit.
         headless_saved = mcp("aimem_search", database=auto_db, query="synthetic smoke check", wing=auto_wing, room="experience")
         assert [hit["content"] for hit in headless_saved["results"]] == [headless_lesson], headless_saved
+        assert not classifier_requests  # Registered model, no opt-in for ordinary saves.
+        for prompt, (_, choice) in classifier_cases.items():
+            gated = []
+            run(original, [prompt], profile=fresh_agent, model="fixture/scripted", attached=gated,
+                privacy_classifier="api-decisions/jev-latest")
+            save = next(msg for msg in gated if msg.get("toolName") == mcp_prefix + "add_drawer")
+            assert save["isError"] == (choice != "allow"), save
+            if save["isError"]:
+                assert "optional privacy classifier did not allow" in save["content"][0]["text"], save
+        assert [request["state"]["card"] for request in classifier_requests] == [card for card, _ in classifier_cases.values()]
+        assert mcp("aimem_status")["total_drawers"] == 9  # Only the allow case persisted.
         server.shutdown()
     assert not no_work_db.exists()
     revoked = next(message for message in save_messages if message.get("toolName") == mcp_prefix + "add_drawer")
     assert revoked["isError"] and "AiMem is off" in revoked["content"][0]["text"], revoked
-    assert len(requests) == 21, len(requests)
+    assert len(requests) == 30, len(requests)
     aimem_tools = {"aimem_context_search", "aimem_context_read", "aimem_tool_recall"} | {
         f"mcp__aimem_local_coding_memory__aimem_{tool}" for tool in ("status", "search", "add_drawer")
     }

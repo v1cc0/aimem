@@ -9,6 +9,7 @@ import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil
 import { captureCommits, isCapture, startCapture, type Capture } from "./fastforward.ts";
 import { inspect } from "./inspect.ts";
 import { isSafeMemoryText } from "./sensitive-text.ts";
+import { classifyExperienceCard, privacyClassifierEnabled } from "./privacy-classifier.ts";
 import { readSession, recallToolEvidence, searchSession } from "./session-recall.ts";
 
 type ProjectLink = { name: string; remote: string; localPath: string; capture?: Capture; captureDisabled?: true; portableId?: string };
@@ -32,6 +33,7 @@ const MAX_RESULTS = 5;
 const MAX_CARD_LENGTH = 1200;
 const PROJECT_USAGE = "Usage: /aimem project set <name|remote|path> <value> | /aimem project bind <uuid>";
 const PROJECT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const PRIVACY_BLOCK = "AiMem did not save this card because the optional privacy classifier did not allow it.";
 
 function usingCodes(): boolean {
   return !!process.env.AIMEM_CODES_DB_PATH || !process.env.AIMEM_DB_PATH;
@@ -322,6 +324,11 @@ function textPayload(content: Array<{ type: string; text?: string }>): Record<st
   } catch {
     return undefined;
   }
+}
+
+function sameProjectScope(left: ProjectScope | undefined, right: ProjectScope): boolean {
+  return !!left && left.root === right.root && left.anchor === right.anchor && left.source === right.source &&
+    left.wing === right.wing && left.uuid === right.uuid;
 }
 
 function projectDrawer(value: unknown, scope: ProjectScope) {
@@ -782,6 +789,23 @@ export default async function aimemMemory(pi: ExtensionAPI) {
       input.content = content;
       input.source_file = scope.source;
       input.added_by = "aimem-pi";
+
+      if (privacyClassifierEnabled()) {
+        const allowed = await classifyExperienceCard(ctx, content, signal);
+        if (!allowed || signal.aborted || !enabled()) return { block: true, reason: PRIVACY_BLOCK };
+        if (verifiedDbPath !== dbPath) return needsStatus;
+        let currentScope: ProjectScope | undefined;
+        try {
+          currentScope = await projectScope(pi, ctx.cwd, settingsPath, signal);
+        } catch (error) {
+          if (signal.aborted || !enabled()) return { block: true, reason: PRIVACY_BLOCK };
+          throw error;
+        }
+        if (signal.aborted || !enabled()) return { block: true, reason: PRIVACY_BLOCK };
+        if (verifiedDbPath !== dbPath) return needsStatus;
+        if (!sameProjectScope(currentScope, scope)) return { block: true, reason: PRIVACY_BLOCK };
+      }
+
       pendingCalls.set(event.toolCallId, scope);
     }
   });
