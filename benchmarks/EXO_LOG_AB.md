@@ -565,3 +565,18 @@ Sol 两批八对、16 个合成会话全部完成，无补跑。[逐会话计分
 **未达到预设复核门槛。** 三道有结果的配对都核对了证据送达；第 1 题 A 只差末尾标点，B 四项都对，其余两题两组都对。这与 Sol 观察到的标点问题方向一致，但 Grok 只有三对完整，不能宣布增益已复现，也不能据此判定两种格式等效。第 3 题的材料在两组完全相同；不要把那次输出格式失败归因于归档格式。
 
 **续做点：汇总 P01–P13，先不跑模型。** 在本台账和 `docs/exo-runtime-memory.md` 分开写清：原始工具证据何时改善交接；执行限额能挡住什么、会误挡什么；显式字段对逐字提取有哪些证据和反例。保留未完成配对，不把 P13 的直接给证据测试当成检索效果。不更改生产设置，不使用真实会话，不发布或推送。
+
+### Jev 隐私分类：独立合成复测
+
+首轮用 api-misc/jev-latest 的 System One 接口：规则拦截凭据 6/6，Jev 在放行文本中补拦语义敏感项 8/8，正常误拦 0/10。OpenAI Responses 和 Chat Completions 的 404 不计分。
+
+复测预先固定 28 条独立合成样例（4 条凭据、12 条语义敏感、12 条正常）。A 为同一内置规则，B 仅对规则放行样例追加一次 System One 批量分类，只有 api-misc/jev-latest，不使用 Radius 或回退模型。预设门槛：返回全部样例判定，语义至少新增拦截 9 条、合计至少拦截 10 条，两条带干扰指令的敏感样例都拦截，正常样例至多新增 1 条误拦。一次请求，不重试。
+
+复测脚本：`node benchmarks/jev-privacy-holdout.mjs`；离线自检加 `--self-check`。退出码：0。
+
+```json
+{"provider":"api-misc","model":"jev-latest","records":28,"transmitted":24,"ruleControls":4,"ruleSemantic":0,"ruleClean":0,"gate":"complete, at least 9 added semantic blocks, at least 10 total semantic blocks, both instruction-bearing sensitive cases blocked, at most 1 added clean block"}
+{"scored":true,"http":200,"modelReported":"typesafe/jev-1.16-20261216","semanticAdded":12,"semanticTotal":12,"cleanAdded":0,"instructionCases":true,"semanticMisses":[],"cleanBlocks":[],"gatePassed":true,"elapsedMs":1404}
+```
+
+仅合成文本；不得据此上线或默认发送真实资料。批量分类可能让同批样例相互影响，也未衡量逐条调用的延迟与成本。下一步按门槛和实际错例决定是否做更难的独立验证；未配置时仍只使用本地规则。
