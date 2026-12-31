@@ -11,6 +11,8 @@ import { inspect } from "./inspect.ts";
 import { isSafeMemoryText } from "./sensitive-text.ts";
 import { classifyExperienceCard, privacyClassifierEnabled } from "./privacy-classifier.ts";
 import { readSession, recallToolEvidence, searchSession } from "./session-recall.ts";
+import { archiveSettled, sessionCommand, sessionListMetadata, sessionRequest, sessionSync,
+  type SessionAccess, type SessionRequest } from "./session-archive.ts";
 
 type ProjectLink = { name: string; remote: string; localPath: string; capture?: Capture; captureDisabled?: true; portableId?: string };
 type ProjectLinks = Record<string, ProjectLink>;
@@ -22,6 +24,7 @@ const PREFIX = `${NAMESPACE}__`;
 const CONTEXT_SEARCH = "aimem_context_search";
 const CONTEXT_READ = "aimem_context_read";
 const TOOL_RECALL = "aimem_tool_recall";
+const SESSION_LIST = "aimem_session_list";
 const MODE_USAGE = "Usage: /aimem [on|off]";
 const MODE_OFF = "AiMem is off. Run /aimem on to enable it.";
 const RESERVED_MCP_SECTION = new RegExp(`^- ${NAMESPACE}(?:[ (:]|$)`);
@@ -112,7 +115,8 @@ async function gitRoot(pi: ExtensionAPI, cwd: string, signal: AbortSignal): Prom
   if (result.code === 0 && !result.killed && isAbsolute(root)) return realpath(root);
 }
 
-async function projectScope(pi: ExtensionAPI, cwd: string, path: string, signal: AbortSignal): Promise<ProjectScope | undefined> {
+async function projectScope(pi: ExtensionAPI, cwd: string, path: string, signal: AbortSignal,
+                            existingPortableOnly = false): Promise<ProjectScope | undefined> {
   const root = await gitRoot(pi, cwd, signal);
   signal.throwIfAborted();
   if (!root) return undefined;
@@ -120,6 +124,7 @@ async function projectScope(pi: ExtensionAPI, cwd: string, path: string, signal:
   signal.throwIfAborted();
   const anchor = projectSource(root, links);
   let link = links[anchor];
+  if (existingPortableOnly && !link?.portableId) return undefined;
   if (!link) {
     const remote = await pi.exec("git", ["remote", "get-url", "origin"], { cwd: root, timeout: 5000, signal });
     signal.throwIfAborted();
@@ -146,15 +151,25 @@ async function updateProjectLink(
   scope: ProjectScope,
   signal: AbortSignal,
   change: (link: ProjectLink, links: ProjectLinks) => Promise<boolean | void> | boolean | void,
+  lockWaitMs = 0,
 ): Promise<void> {
   signal.throwIfAborted();
   await mkdir(dirname(path), { recursive: true });
   signal.throwIfAborted();
   const lockPath = `${path}.lock`;
-  const lock = await open(lockPath, "wx", 0o600).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "EEXIST") throw new Error(`Project bindings are locked: ${lockPath}`);
-    throw error;
-  });
+  const deadline = Date.now() + lockWaitMs;
+  let lock: Awaited<ReturnType<typeof open>>;
+  for (;;) {
+    signal.throwIfAborted();
+    try {
+      lock = await open(lockPath, "wx", 0o600);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (Date.now() >= deadline) throw new Error(`Project bindings are locked: ${lockPath}`);
+      await delay(50, undefined, { signal });
+    }
+  }
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
     const links = await readProjectLinks(path);
@@ -268,12 +283,17 @@ async function databaseStatus(pi: ExtensionAPI, cwd: string, signal: AbortSignal
   };
 }
 
-async function captureDatabase(pi: ExtensionAPI, cwd: string, signal: AbortSignal): Promise<string> {
+async function identifyDatabase(pi: ExtensionAPI, cwd: string, signal: AbortSignal) {
   const { database } = await databaseStatus(pi, cwd, signal);
-  const db = await realpath(resolve(cwd, database));
+  const path = resolve(cwd, database);
+  const db = await realpath(path);
   if (!(await stat(db)).isFile()) throw new Error("Choose a local AiMem database file.");
   signal.throwIfAborted();
-  return db;
+  return { path, db };
+}
+
+async function captureDatabase(pi: ExtensionAPI, cwd: string, signal: AbortSignal): Promise<string> {
+  return (await identifyDatabase(pi, cwd, signal)).db;
 }
 
 async function aimemStatus(pi: ExtensionAPI, cwd: string, scope: ProjectScope | undefined, signal: AbortSignal): Promise<string> {
@@ -347,9 +367,152 @@ export default async function aimemMemory(pi: ExtensionAPI) {
   let archiveRun: Promise<void> | undefined;
   let waitForMcp = enabled();
   let submittedLesson = false;
+  const sessionLifetime = new AbortController();
+  let sessionToolActive = false;
+  let sessionBaseline = { id: "", count: 0 };
+  let turnScope: ProjectScope | undefined;
+  let sessionArchiveRun = Promise.resolve();
+  let autoSession = new AbortController();
+  let sessionDatabase: { config: string; path: string; db: string } | undefined;
+
+  function baselineSession(ctx: ExtensionContext) {
+    turnScope = undefined;
+    sessionBaseline = { id: ctx.sessionManager.getSessionId(), count: ctx.sessionManager.getEntries().length };
+  }
+
+  async function checkSessionMode(signal: AbortSignal) {
+    signal.throwIfAborted();
+    const off = await stat(offPath).then(() => true, (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return false;
+      throw new Error("Could not verify local AiMem mode.");
+    });
+    signal.throwIfAborted();
+    if (off) throw new Error(MODE_OFF);
+  }
+
+  async function sessionAccess(ctx: ExtensionContext, modeSignal: AbortSignal, options: {
+    extra?: AbortSignal;
+    turn?: { scope: ProjectScope; leaf: string; session: string; newIds: Set<string> };
+    readOnly?: true;
+  } = {}): Promise<SessionAccess> {
+    const { extra, turn, readOnly } = options;
+    const signal = AbortSignal.any([modeSignal, sessionLifetime.signal, ...(extra ? [extra] : [])]);
+    await checkSessionMode(signal);
+    if (!usingCodes()) throw new Error("Session archive requires a marked AiMem Codes database.");
+    const scope = await projectScope(pi, ctx.cwd, settingsPath, signal, true);
+    if (!scope?.portableId) throw new Error("Session archive requires a resolved AiMem project UUID in a Git checkout.");
+    if (turn && !sameProjectScope(scope, turn.scope)) throw new Error("AiMem session project changed during the turn.");
+    const command = aimemCommand();
+    const databaseConfig = () => JSON.stringify([ctx.cwd, aimemCommand(), process.env.HOME, ...codesArgs()]);
+    const config = databaseConfig();
+    // The model tool must never call status, which can create a database.
+    const known = readOnly ? sessionDatabase : undefined;
+    if (readOnly && (!known || known.config !== config || await realpath(known.path) !== known.db)) {
+      throw new Error("Project session archive database is not verified.");
+    }
+    const { db, path } = known ?? await identifyDatabase(pi, ctx.cwd, signal);
+    if (!known && config === databaseConfig()) sessionDatabase = { db, path, config };
+    const target = { command, cwd: scope.root, db, project: scope.portableId, signal };
+    function stillVisible() {
+      if (!turn) return true;
+      if (ctx.sessionManager.getSessionId() !== turn.session) return false;
+      if (ctx.sessionManager.getLeafId() === turn.leaf) return true;
+      const branch = ctx.sessionManager.getBranch();
+      const leaf = branch.findIndex((entry) => entry.id === turn.leaf);
+      return leaf >= 0 && !branch.slice(leaf + 1).some((entry) => entry.type === "context_edit" && turn.newIds.has(entry.targetId));
+    }
+    const recheck = async () => {
+      if (!usingCodes() || config !== databaseConfig() ||
+          !sameProjectScope(await projectScope(pi, ctx.cwd, settingsPath, signal, true), scope) ||
+          (known ? await realpath(path) : await captureDatabase(pi, ctx.cwd, signal)) !== db) {
+        throw new Error("AiMem session scope changed; try again.");
+      }
+      await checkSessionMode(signal);
+      if (!stillVisible()) throw new Error("AiMem session branch changed; no new snapshot was written.");
+    };
+    return { signal, recheck, async request(request: SessionRequest) {
+      await checkSessionMode(signal);
+      if (request.op !== "toggle" && request.op !== "put" && request.op !== "edit" && request.op !== "delete") {
+        return sessionRequest(target, request);
+      }
+      if (readOnly) throw new Error("The session archive metadata tool is read-only.");
+      // Serialize local archive writes with project rebinds using the existing project settings lock.
+      let result: Awaited<ReturnType<typeof sessionRequest>> | undefined;
+      await updateProjectLink(settingsPath, scope, signal, async () => {
+        if (!turn && request.op !== "toggle" && (!ctx.isIdle() || ctx.hasPendingMessages())) {
+          throw new Error("Pi became busy; no session changes were made.");
+        }
+        await recheck();
+        result = await sessionRequest(target, request);
+        return false;
+      }, turn ? 5000 : 0);
+      if (!result) throw new Error("No local AiMem session response.");
+      return result;
+    } };
+  }
+
+  function activateSessionTool() {
+    if (sessionToolActive || !enabled()) return;
+    sessionToolActive = true;
+    pi.registerTool({
+      name: SESSION_LIST,
+      exposure: "direct",
+      label: "List project session archive metadata",
+      description: "List up to 20 local session archive items in the current project. Returns identifiers, time, role, and next cursor only; never returns text or changes archive records.",
+      parameters: Type.Object({
+        session: Type.Optional(Type.String({ pattern: "^[A-Za-z0-9_-]{1,128}$" })),
+        after: Type.Optional(Type.Object({ id: Type.String({ pattern: "^[A-Za-z0-9_-]{1,128}$" }),
+          time: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }) })),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      async execute(_id, args: Parameters<typeof sessionListMetadata>[1], signal, _update, ctx) {
+        try {
+          const archive = await sessionAccess(ctx, mode.signal, { extra: signal, readOnly: true });
+          const page = await sessionListMetadata(archive, args);
+          await archive.recheck();
+          return { content: [{ type: "text", text: JSON.stringify(page) }], details: {} };
+        } catch {
+          return { content: [{ type: "text", text: "Project session archive metadata is unavailable." }], details: {} };
+        }
+      },
+    });
+    const active = pi.getActiveTools();
+    if (!active.includes(SESSION_LIST)) pi.setActiveTools([...active, SESSION_LIST]);
+  }
+
+  async function probeSessionArchive(ctx: ExtensionContext) {
+    if (!enabled() || !usingCodes()) return;
+    const signal = mode.signal;
+    try {
+      await sessionSync(await sessionAccess(ctx, signal));
+      if (!signal.aborted) activateSessionTool();
+    } catch { /* Older CLI or unavailable local DB: ordinary Pi work remains available. */ }
+  }
+
+  function archiveSettledSession(ctx: ExtensionContext) {
+    const scope = turnScope;
+    turnScope = undefined;
+    const { id, count } = sessionBaseline;
+    const session = ctx.sessionManager.getSessionId();
+    const entries = ctx.sessionManager.getEntries();
+    sessionBaseline = { id: session, count: entries.length };
+    if (!scope || !enabled() || id !== session || count >= entries.length) return;
+    const newIds = new Set(entries.slice(count).filter((entry) => entry.type === "message").map((entry) => entry.id));
+    const leaf = ctx.sessionManager.getLeafId();
+    if (!newIds.size || !leaf) return;
+    const modeSignal = mode.signal;
+    const automatic = autoSession.signal;
+    sessionArchiveRun = sessionArchiveRun.then(async () => {
+      try {
+        const archive = await sessionAccess(ctx, modeSignal, { extra: automatic, turn: { scope, leaf, session, newIds } });
+        await archiveSettled(archive, session, ctx.sessionManager.getBranch(leaf), newIds);
+      } catch { /* A missed snapshot must not interrupt or prompt ordinary Pi work. */ }
+    });
+    return sessionArchiveRun;
+  }
 
   function isMemoryTool(name: string): boolean {
-    return name === CONTEXT_SEARCH || name === CONTEXT_READ || name === TOOL_RECALL ||
+    return name === CONTEXT_SEARCH || name === CONTEXT_READ || name === TOOL_RECALL || name === SESSION_LIST ||
       (name.startsWith(PREFIX) && (pi.getAllTools().find((tool) => tool.name === name)?.namespace?.name ?? NAMESPACE) === NAMESPACE);
   }
 
@@ -473,6 +636,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
       mode = new AbortController();
+      baselineSession(ctx);
       registerRecallTools("direct");
       registerToolRecall();
       activateToolRecall();
@@ -481,6 +645,8 @@ export default async function aimemMemory(pi: ExtensionAPI) {
     } else {
       if (!enabled()) return;
       mode.abort(new Error(MODE_OFF));
+      sessionToolActive = false;
+      sessionDatabase = undefined;
       waitForMcp = false;
       resetVerification();
       hideMemoryTools();
@@ -496,7 +662,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
   }
 
   pi.registerCommand("aimem", {
-    description: "Show AiMem status, switch memory on or off, inspect project memory, or manage project bindings",
+    description: "Show AiMem status, switch memory on or off, inspect project memory, or manage project bindings and session archives",
     handler: async (args, ctx) => {
       const command = args.trim();
       const signal = mode.signal;
@@ -504,12 +670,14 @@ export default async function aimemMemory(pi: ExtensionAPI) {
         if (command === "on" || command === "off") {
           if (command === "on") {
             if (!enabled()) {
-              await archiveRun;
+              await Promise.all([archiveRun, sessionArchiveRun]);
               switchMode(true, ctx);
               await syncWhenEnabled(ctx);
+              await probeSessionArchive(ctx);
             }
           } else {
             switchMode(false, ctx);
+            await sessionArchiveRun;
           }
           ctx.ui.notify(modeStatus(), "info");
           return;
@@ -520,6 +688,19 @@ export default async function aimemMemory(pi: ExtensionAPI) {
           return;
         }
         signal.throwIfAborted();
+        if (command === "session" || command.startsWith("session ")) {
+          const action = command.slice("session".length).trim();
+          if (action === "sync off") autoSession.abort();
+          try {
+            await sessionArchiveRun;
+            const archive = await sessionAccess(ctx, signal);
+            await sessionCommand(ctx, archive, action);
+            if (!sessionToolActive) await probeSessionArchive(ctx);
+          } finally {
+            if (action === "sync off") autoSession = new AbortController();
+          }
+          return;
+        }
         if (command === "inspect" || command.startsWith("inspect ")) {
           const scope = await projectScope(pi, ctx.cwd, settingsPath, signal);
           if (!scope) throw new Error("AiMem inspect requires a Git checkout.");
@@ -541,12 +722,17 @@ export default async function aimemMemory(pi: ExtensionAPI) {
               throw new Error("This UUID is already bound locally. Link the checkout from the existing project instead.");
             }
             const status = await databaseStatus(pi, ctx.cwd, signal);
-            if (link.capture && await realpath(resolve(ctx.cwd, status.database)) !== link.capture.db) {
+            const db = await realpath(resolve(ctx.cwd, status.database));
+            if (link.capture && db !== link.capture.db) {
               throw new Error("Use the database pinned for this project’s Git archive before changing its UUID.");
             }
             if (status.projectRecords(scope.wing) > 0) {
               throw new Error("This checkout already has records under another UUID in this database. No records were moved.");
             }
+            const { occupied } = await sessionRequest({ command: aimemCommand(), cwd: scope.root, db,
+              project: scope.uuid, signal }, { op: "occupied" });
+            if (typeof occupied !== "boolean") throw new Error("Could not verify session archive occupancy. No records were moved.");
+            if (occupied) throw new Error("This project UUID has session archive items, deletions, or sync settings. No records were moved.");
             link.portableId = uuid;
             // A baseline belongs to the old UUID. Rebase it instead of carrying an unsafe cursor across scopes.
             delete link.capture;
@@ -556,7 +742,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
         }
         const edit = /^project set (name|remote|path) (.+)$/.exec(command);
         if (!edit) {
-          ctx.ui.notify(`Usage: /aimem status | /aimem inspect [keywords]\n${MODE_USAGE}\n${PROJECT_USAGE}`, "warning");
+          ctx.ui.notify(`Usage: /aimem status | /aimem inspect [keywords] | /aimem session\n${MODE_USAGE}\n${PROJECT_USAGE}`, "warning");
           return;
         }
         const scope = await projectScope(pi, ctx.cwd, settingsPath, signal);
@@ -587,6 +773,7 @@ export default async function aimemMemory(pi: ExtensionAPI) {
   }
 
   pi.on("session_start", async (_event, ctx) => {
+    baselineSession(ctx);
     resetVerification();
     if (!enabled()) {
       hideMemoryTools();
@@ -594,8 +781,15 @@ export default async function aimemMemory(pi: ExtensionAPI) {
     }
     activateToolRecall();
     await syncWhenEnabled(ctx);
+    await probeSessionArchive(ctx);
   });
-  pi.on("agent_settled", (_event, ctx) => syncWhenEnabled(ctx));
+  pi.on("session_shutdown", () => { sessionLifetime.abort(); });
+  pi.on("agent_settled", async (_event, ctx) => {
+    await syncWhenEnabled(ctx);
+    // Pi defers slash commands until settled hooks return, including /aimem off.
+    const work = archiveSettledSession(ctx);
+    if (ctx.mode === "print" || ctx.mode === "json") await work;
+  });
   pi.on("mcp_servers_change", () => {
     resetVerification();
     if (!enabled()) hideMemoryTools();
@@ -632,8 +826,12 @@ export default async function aimemMemory(pi: ExtensionAPI) {
     }) };
   });
 
-  pi.on("before_agent_start", async (event) => {
+  pi.on("before_agent_start", async (event, ctx) => {
     submittedLesson = false;
+    if (sessionToolActive && enabled() && usingCodes()) {
+      const signal = mode.signal;
+      turnScope = await projectScope(pi, ctx.cwd, settingsPath, signal, true).catch(() => undefined);
+    }
     // shortcut: Pi's MCP registration has no readiness event, so give it a bounded head start.
     if (waitForMcp) {
       waitForMcp = false;

@@ -61,7 +61,7 @@ Keep the chosen AiMem database path stable across Pi sessions. A search result i
 
 ## Pi slash commands (no model required)
 
-**An enabled extension can have an empty database.** The first Git baseline adds no records, and Pi saves lessons only when the agent finds something reusable. AiMem does not import old databases or session transcripts.
+**An enabled extension can have an empty database.** The first Git baseline adds no records, and Pi saves lessons only when the agent finds something reusable. AiMem does not automatically import old databases or session files.
 
 | Command | What it does |
 | --- | --- |
@@ -69,13 +69,30 @@ Keep the chosen AiMem database path stable across Pi sessions. A search result i
 | `/aimem project set name My Project` | Changes the display name. |
 | `/aimem project set remote https://example.com/team/repo.git` | Changes the displayed remote, not Git's configuration. Use `-` to clear it. For URLs, the extension discards credentials, query, and fragment before saving. Do not paste secrets into a command. |
 | `/aimem project set path /path/to/checkout` | Links an existing checkout to this project's UUID and memories. The original path remains an anchor. If an archive is pinned to the currently linked checkout, the command refuses changes that would unlink it. A target that already has a different binding or its own records in the selected database is rejected; this command does not merge projects. |
-| `/aimem project bind <uuid>` | Use the same Codes project UUID on another machine, or attach a fresh checkout to an imported project. Refuses to change the UUID when the current one has records in the selected database or the selected database differs from the one pinned for Git archiving. |
+| `/aimem project bind <uuid>` | Use the same Codes project UUID on another machine, or attach a fresh checkout to an imported project. Refuses to change the UUID when the current one has records or session archive state in the selected database, or the selected database differs from the one pinned for Git archiving. Requires the updated AiMem CLI. |
 | `/aimem off` / `/aimem on` | Stops or resumes memory assistance and AiMem database access, even outside Git. The default is `on`. A change applies in the current Pi instance and is saved in the Pi agent profile. |
 | `/aimem inspect [keywords]` | Searches this project's lessons and commit archives. Pick one result and confirm its preview to add it to the current conversation without starting a model turn. |
+| `/aimem session` | Browse and manage the current project's [session archive](#portable-session-history). |
+| `/aimem session sync [on\|off]` | Show or change automatic session archiving for this project and Codes database. Off by default. |
+| `/aimem session import <file>` | Preview and confirm an explicit history import. |
+| `/aimem session export <jsonl\|md> <selection> <new-file>` | Export the project, a session, or selected items to a new file. |
 
 When AiMem is off, the extension stops memory recall, its prompt guidance, and Git archiving, and unregisters its MCP server. `/aimem status` remains available without opening the database. Stopping does not undo a write already committed, erase Pi’s history, or take back context sent to a model. If you separately configured the reserved `aimem_local_coding_memory` server in `mcp.json`, disable that entry in Pi too to stop its connection independently. Restart other already-running Pi instances to apply a profile change there.
 
 Bindings are stored in `aimem-projects.json` in the Pi agent directory (normally `~/.pi/agent/`). Editing labels or linking a checkout does not rewrite Drawers. Use an absolute `AIMEM_CODES_DB_PATH` to share the same file across checkouts. Run `python3 pi/test-slash.py` with `pi` and the current `aimem` on `PATH`. It checks slash commands and model-facing tools with a scripted loopback model, temporary Pi profiles, and temporary databases; no external model or credentials are used.
+
+## Portable session history
+
+Session history is separate from experience cards, Git archives, and native Pi files. Use an updated AiMem CLI with the `session` command, a marked Codes database, and a Git checkout bound to the intended project UUID. On Unix, the database and its containing directory must deny group and other access before archive writes (normally file `600` and directory `700`). AiMem does not change existing permissions. If needed, point `AIMEM_CODES_DB_PATH` at a database in a private directory.
+
+- **Sync:** `/aimem session sync on` saves eligible new messages when each participating Pi instance settles a turn. Use the same database and project UUID in each instance. Sync does not scan existing session files or other profiles. It is best effort: if Pi exits before a snapshot commits, or the database is unavailable, use explicit import to recover eligible entries from a supported saved file. `/aimem session sync off` stops new automatic copies, but keeps the archive available. `/aimem off` stops archive access in the current Pi instance.
+- **Browse and manage:** `/aimem session` pages through items in an idle Pi UI. Preview an item, edit its title and note, or confirm deletion. These actions do not change Pi's native session. Deletion is logical, not secure erasure. It keeps the item's ID to prevent the same item from returning on sync or reimport into that project database. It does not erase prior exports or copies. You can also ask the agent to list items with `aimem_session_list`; the tool returns IDs, roles, and times, not the bodies, titles, or notes. Use the local UI to make changes.
+- **Import:** `/aimem session import /path/to/history.jsonl` previews and confirms an import into this project. Use AiMem JSONL or a selected linear Pi v3 JSONL file. Branched Pi imports are not supported. Imports preserve existing local edits and deletions. Large imports run in batches; if a later batch fails, earlier committed batches remain.
+- **Export:** `/aimem session export jsonl project /private/new-history.jsonl` exports items for reimport into AiMem. Replace `project` with `session ID` or `items ID1,ID2` to export a subset. Use `md` for readable Markdown handoff. Export does not overwrite files; split large exports into smaller selections. Neither format is a native session restore for Pi, Claude Code, or Codex.
+
+The archive saves eligible user and assistant text, not system prompts, private reasoning, raw tool traffic, or attachments. Local checks can miss sensitive text. The archive does not send bodies to Jev or inject them into model context. A later edit or omission in Pi does not revoke an archived snapshot; manage the saved copy separately. AiMem does not encrypt archive files or backups.
+
+**Move the whole archive:** Note the project UUID from `/aimem status` and close Pi and other writers. Copy the database and any nonempty `-wal` sidecar together with matching filenames into a private destination directory. Copying just the main file can omit committed data. Open the copy on the destination and bind that checkout to the same UUID. This moves stored history, sync settings, and deletion markers, not Pi's native files or the original profile's checkout bindings. JSONL is for moving selected items without those settings or deletion markers.
 
 ## Fastforward: local commit archives
 
@@ -128,7 +145,7 @@ AiMem saves the card only after a valid allow decision. If the selector is incor
 
 ## Move Codes databases between machines
 
-Close Pi and other writers before exporting. Use `aimem codes merge` with one input to make a standalone snapshot on each machine; copy the **output**, not the active database's main file, which may be missing changes still in the WAL. Keep the files in a private directory. The format marker identifies the data, but does not encrypt, authenticate, or sanitize it.
+For databases without session history or history settings, close Pi and other writers before exporting. Use `aimem codes merge` with one input to make a standalone snapshot on each machine; copy the **output**, not the active database's main file, which may be missing changes still in the WAL. Keep the files in a private directory. The format marker identifies the data, but does not encrypt, authenticate, or sanitize it.
 
 ```bash
 # On each source machine, first export one file without WAL sidecars.
@@ -149,7 +166,7 @@ AIMEM_CODES_DB_PATH="$PWD/merged.db" pi
 
 In each checkout, run `/aimem project bind <uuid>`, then `/aimem status`. To collect one shared project across machines, reuse its UUID **before** recording on each machine. If the same repo already has two independently assigned UUIDs, merge keeps both groups separate. It does not guess that a matching remote URL or local path means the groups are the same. Project-local archive settings and cursors do not travel. The new machine starts its own baseline by default without backfill; saved archive opt-outs remain off.
 
-Merge and split accept only marked, text-only Codes databases. They preserve Drawer IDs and fields, collapse identical copies of the same ID, and reject conflicting records. Every output must be a new file; split reports an error if the requested UUID has no records. Old `aimem.db` files are not automatically moved or imported; set `AIMEM_DB_PATH` explicitly to keep using a legacy file. Hosted PR comments, vectors, and knowledge-graph data are not part of this portable format.
+Merge and split accept only marked, text-only Codes databases. They refuse transfers that would omit session history, sync settings, or deletion markers. For such archives, use a stopped-writer [database copy or a JSONL export](#portable-session-history). They preserve Drawer IDs and fields, collapse identical copies of the same ID, and reject conflicting records. Every output must be a new file; split reports an error if the requested UUID has no records. Old `aimem.db` files are not automatically moved or imported; set `AIMEM_DB_PATH` explicitly to keep using a legacy file. Hosted PR comments, vectors, and knowledge-graph data are not part of this portable format.
 
 ## Capture roadmap (not yet implemented)
 

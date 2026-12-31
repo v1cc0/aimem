@@ -19,23 +19,18 @@ pub async fn mark(db: &AimemDb) -> Result<()> {
     Ok(())
 }
 
-async fn open_read_only(path: &Path) -> Result<turso::Database> {
+pub(crate) async fn open(path: &Path, read_only: bool) -> Result<turso::Database> {
     Builder::new_local(&path.to_string_lossy())
-        .read_only(true)
+        .read_only(read_only)
         .experimental_index_method(true)
         .experimental_multiprocess_wal(true)
         .build()
         .await
-        .with_context(|| {
-            format!(
-                "failed to open Codes database read-only at {}",
-                path.display()
-            )
-        })
+        .with_context(|| format!("failed to open Codes database at {}", path.display()))
 }
 
 pub async fn is_marked(path: &Path) -> Result<bool> {
-    let db = open_read_only(path).await?;
+    let db = open(path, true).await?;
     let conn = db.connect()?;
     let mut rows = conn
         .query("SELECT value FROM aimem_meta WHERE key = ?1", [KIND_KEY])
@@ -56,11 +51,11 @@ pub async fn verify(path: &Path) -> Result<()> {
     if !path.exists() {
         bail!("Codes database does not exist: {}", path.display());
     }
-    let db = open_read_only(path).await?;
+    let db = open(path, true).await?;
     verify_marker(&db.connect()?).await
 }
 
-async fn verify_marker(conn: &turso::Connection) -> Result<()> {
+pub(crate) async fn verify_marker(conn: &turso::Connection) -> Result<()> {
     let mut rows = conn
         .query("SELECT value FROM aimem_meta WHERE key = ?1", [KIND_KEY])
         .await
@@ -90,7 +85,7 @@ async fn verify_marker(conn: &turso::Connection) -> Result<()> {
     Ok(())
 }
 
-fn canonical_uuid(uuid: &str) -> bool {
+pub(crate) fn canonical_uuid(uuid: &str) -> bool {
     uuid.len() == 36
         && uuid.bytes().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => b == b'-',
@@ -110,11 +105,24 @@ pub(crate) fn is_portable_room(room: &str) -> bool {
     matches!(room, "experience" | "commits")
 }
 
-async fn portable_drawers(path: &Path) -> Result<Vec<Drawer>> {
-    let db = open_read_only(path).await?;
+#[derive(Clone, Copy)]
+enum DrawerRead<'a> {
+    Inspect,
+    Transfer(Option<&'a str>),
+}
+
+async fn portable_drawers(path: &Path, read: DrawerRead<'_>) -> Result<Vec<Drawer>> {
+    let db = open(path, true).await?;
     let conn = db.connect()?;
     conn.execute_batch("BEGIN").await?;
     verify_marker(&conn).await?;
+    if let DrawerRead::Transfer(project) = read
+        && aimem_core::session::occupied(&conn, project).await?
+    {
+        bail!(
+            "Codes transfer would omit session history or sync state; use a stopped-writer database backup or session export"
+        );
+    }
     let mut rows = conn.query("SELECT id,wing,room,content,parts,source_file,chunk_index,added_by,filed_at,embedding FROM drawers", ()).await?;
     let mut drawers = Vec::new();
     while let Some(row) = rows.next().await? {
@@ -192,7 +200,7 @@ pub async fn transfer(output: &Path, inputs: &[PathBuf], project: Option<&str>) 
     let source = project.map(|uuid| format!("aimem-project:{uuid}"));
     let mut by_id = std::collections::BTreeMap::<String, Drawer>::new();
     for input in inputs {
-        for drawer in portable_drawers(input).await? {
+        for drawer in portable_drawers(input, DrawerRead::Transfer(project)).await? {
             if source
                 .as_deref()
                 .is_some_and(|label| drawer.source_file.as_deref() != Some(label))
@@ -282,7 +290,7 @@ pub async fn publish<'a>(
 
 pub async fn projects(input: &Path) -> Result<()> {
     let mut counts = std::collections::BTreeMap::<String, usize>::new();
-    for drawer in portable_drawers(input).await? {
+    for drawer in portable_drawers(input, DrawerRead::Inspect).await? {
         let uuid = drawer
             .source_file
             .as_deref()
@@ -337,7 +345,7 @@ mod tests {
         drop(db);
         let output = dir.path().join("split.db");
         transfer(&output, std::slice::from_ref(&input), Some(uuid)).await?;
-        let copied = portable_drawers(&output).await?;
+        let copied = portable_drawers(&output, DrawerRead::Inspect).await?;
         assert_eq!(copied.len(), 2);
         assert!(copied.iter().any(|copy| exact(copy, &drawer)));
         assert!(copied.iter().any(|copy| exact(copy, &commit)));

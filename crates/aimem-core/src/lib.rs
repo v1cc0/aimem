@@ -39,6 +39,7 @@ pub mod knowledge;
 pub mod layers;
 pub mod miner;
 pub mod search;
+pub mod session;
 pub mod types;
 
 pub use config::Config;

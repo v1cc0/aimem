@@ -17,6 +17,7 @@ use tracing_subscriber::EnvFilter;
 
 mod codes;
 mod mcp;
+mod session;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -80,6 +81,14 @@ enum Command {
     Status,
     /// Transfer portable Pi coding memories between Codes databases.
     Codes(CodesArgs),
+    /// Read one JSON request to manage archived project sessions.
+    Session(SessionArgs),
+}
+
+#[derive(Debug, Args)]
+struct SessionArgs {
+    #[arg(long, value_name = "UUID")]
+    project: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -258,6 +267,9 @@ async fn run() -> Result<()> {
         Some(Command::Search(args)) => cmd_search(runtime.await?, args).await,
         Some(Command::WakeUp(args)) => cmd_wake_up(runtime.await?, args).await,
         Some(Command::Status) => cmd_status(runtime.await?, codes_mode).await,
+        Some(Command::Session(args)) => {
+            session::serve(codes_mode, db_path.as_deref(), args.project.as_deref()).await
+        }
         Some(Command::Codes(args)) => match args.command {
             CodesCommand::Merge { output, input } => codes::transfer(&output, &input, None).await,
             CodesCommand::Split {

@@ -16,6 +16,7 @@
     "pi/inspect.ts",
     "pi/local-mcp.ts",
     "pi/sensitive-text.ts",
+    "pi/session-archive.ts",
     "pi/session-recall.ts"
   ],
   "pi": {
