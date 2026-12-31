@@ -1,6 +1,6 @@
 # aimem-cli
 
-**English** | [简体中文](https://github.com/v1cc0/aimem/blob/v0.6.5/crates/aimem-cli/README.zh-CN.md) | [日本語](https://github.com/v1cc0/aimem/blob/v0.6.5/crates/aimem-cli/README.ja.md)
+**English** | [简体中文](https://github.com/v1cc0/aimem/blob/v26.1231-1/crates/aimem-cli/README.zh-CN.md) | [日本語](https://github.com/v1cc0/aimem/blob/v26.1231-1/crates/aimem-cli/README.ja.md)
 
 The `aimem` binary provides command-line tools and a stdio MCP server for AiMem's local memory database.
 
@@ -9,20 +9,20 @@ The `aimem` binary provides command-line tools and a stdio MCP server for AiMem'
 Use Rust 1.95 or newer to install the default Plain build from crates.io:
 
 ```bash
-cargo install aimem-cli --version 0.6.5 --locked
+cargo install aimem-cli --version 26.1231.1 --locked
 ```
 
 For local ONNX and Gemini support, install with the `rag` feature:
 
 ```bash
-cargo install aimem-cli --version 0.6.5 --locked --features rag
+cargo install aimem-cli --version 26.1231.1 --locked --features rag
 ```
 
 To install Plain from source, run `cargo install --locked --path crates/aimem-cli` from the repository root.
 
 ## Use the CLI
 
-Create an `aimem.yaml` with a `wing` name in the root of each project you want to import. Use `--no-embed` for text-only import. [Project configuration example](https://github.com/v1cc0/aimem/blob/v0.6.5/README.md#quick-start)
+Create an `aimem.yaml` with a `wing` name in the root of each project you want to import. Use `--no-embed` for text-only import. [Project configuration example](https://github.com/v1cc0/aimem/blob/v26.1231-1/README.md#quick-start)
 
 ```bash
 aimem mine /path/to/project --no-embed
@@ -51,7 +51,7 @@ To select plain mode explicitly, set `"args": ["--mcp", "--plain"]`. To switch t
 
 Plain mode uses keyword search and checks for exact text duplicates. It does not download or load an embedding model, run inference, or create new vectors. Both modes use the same local palace database and keep existing vectors. RAG mode may download the local model on first use. Records added in plain mode remain keyword-searchable in RAG mode, but switching modes does not generate vectors for them. Standalone `aimem mine` and `aimem search` use Plain mode in the default build. The `rag` feature enables local ONNX and Gemini dependencies; the MCP server still starts in Plain mode and needs `--mcp --rag` to use RAG.
 
-CLI and MCP use the same database, `~/.aimem/aimem.db` by default. Set `AIMEM_DB_PATH` or pass `--db-path /path/to/aimem.db` to use a different file. [MCP tool list (0.6.5)](https://github.com/v1cc0/aimem/blob/v0.6.5/README.md#mcp)
+CLI and MCP use the same database, `~/.aimem/aimem.db` by default. Set `AIMEM_DB_PATH` or pass `--db-path /path/to/aimem.db` to use a different file. [MCP tool list (26.1231.1)](https://github.com/v1cc0/aimem/blob/v26.1231-1/README.md#mcp)
 
 ## Upgrade
 

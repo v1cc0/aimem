@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [26.1231-1] - 2026-12-31
+
+Cargo and npm package version: `26.1231.1`. The Pi extension still requires a separate AiMem CLI installation.
+
+### Breaking changes
+
+- Removed `/aimem mode`, `tool-recall`, `capture`, and `sync` commands and aliases. Use `/aimem on` and `/aimem off` for the master switch. Existing Git archive opt-outs are respected; `/aimem session sync` controls only session snapshots.
+- The Pi extension now saves eligible project lessons and archives new Git commits without a per-save prompt while enabled. The Git archive starts at the current commit without backfill. Review the storage and sharing notice before upgrading, or use `/aimem off` to stop AiMem in the current Pi instance.
+- Pi's Codes project binding and portable session history require the updated CLI. Codes merge and split now refuse transfers that would omit session data, sync state, or deletion markers. Use a stopped-writer database copy for the whole archive or JSONL export for selected items.
+
+### Added
+
+- Portable project session history in the Codes database: opt-in sync for new filtered user and assistant text, local browse/metadata edits/deletion, explicit JSONL import, and JSONL/Markdown export. The archive is not a native session backup and is not automatically added to model context.
+- Bounded recall of eligible compacted tool evidence, with exact request/result references. Local sensitive-text checks apply before AiMem recalls or stores suspect content.
+- Optional Jev second check for candidate experience cards. It is off by default and sends only cards that pass local screening to the configured classifier when enabled.
+- [NAS and LAN sharing design note](docs/aimem-lan-sharing.md). Discovery, server deployment, and network sharing are not included in this release.
+
 ## [26.1229-1] - 2026-12-29
 
 - **Breaking (`pi-aimem`):** `/aimem mode [on|off]` is now the extension switch, defaulting to `on`. Use `/aimem capture on` or `/aimem capture off` in place of the old `mode fastforward` and `mode selected` commands. Existing archive approvals and cursors are kept.

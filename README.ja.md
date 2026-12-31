@@ -9,18 +9,18 @@ AiMem は、AI エージェント向けの検索可能なローカルメモリ�
 
 ## インストール
 
-[0.6.5 のリリースページ](https://github.com/v1cc0/aimem/releases/tag/v0.6.5)から Linux 向けの Plain 版アーカイブをダウンロードします。**x86_64 GNU** 版には glibc 2.34 以降が必要です。**aarch64 musl** 版は静的リンクされています。アーカイブを展開し、`aimem` を `PATH` に含まれるディレクトリに置いてください。
+[26.1231-1 のリリースページ](https://github.com/v1cc0/aimem/releases/tag/v26.1231-1)から Linux 向けの Plain 版アーカイブをダウンロードします。**x86_64 GNU** 版で必要な glibc のバージョンはリリースノートを参照してください。**aarch64 musl** 版は静的リンクされています。アーカイブを展開し、`aimem` を `PATH` に含まれるディレクトリに置いてください。
 
 Rust 1.95 以降を使って、モデル依存関係のない既定の Plain 版 CLI を crates.io からインストールすることもできます。
 
 ```bash
-cargo install aimem-cli --version 0.6.5 --locked
+cargo install aimem-cli --version 26.1231.1 --locked
 ```
 
 ローカル ONNX と Gemini を使うには、`rag` feature を有効にしてインストールします。
 
 ```bash
-cargo install aimem-cli --version 0.6.5 --locked --features rag
+cargo install aimem-cli --version 26.1231.1 --locked --features rag
 ```
 
 ソースから Plain 版をインストールするには、リポジトリのルートで `cargo install --locked --path crates/aimem-cli` を実行してください。
@@ -33,7 +33,7 @@ npm パッケージに含まれるのは Pi 拡張機能だけです。`aimem` C
 
 オプションの[プロジェクトのセッション履歴](docs/coding-agent-memory.md#portable-session-history)は既定で無効です。有効にすると、フィルターを通過したユーザーとアシスタントのテキストをローカルの Codes DB に保存し、閲覧やエクスポートができます。完全なセッションバックアップではありません。
 
-1. 先に上記の Plain 版 CLI をインストールし、`aimem --help` に `--codes` があることを確認してください。
+1. 先に上記の Plain 版 CLI をインストールし、`aimem --help` に `--codes` と `session` があることを確認してください。
 2. **Pi 拡張機能をインストールします。** 次のどちらか一方だけを使ってください。以前に `~/.pi/agent/extensions/aimem-memory.ts` にシンボリックリンクを作成していた場合は、先に削除してください。
    - **npm からインストール（推奨）：** `pi install npm:pi-aimem`
    - **ソースからインストールする場合は、チェックアウトのルートで：** `pi install .`
@@ -121,7 +121,7 @@ plain モードではキーワード検索を行い、重複の判定にはテ�
 ## Rust ライブラリ
 
 ```bash
-cargo add aimem-core@0.6.5 anyhow
+cargo add aimem-core@26.1231.1 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 

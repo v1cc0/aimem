@@ -12,10 +12,10 @@ A **wing** is a collection, usually a project. A **room** is a topic within that
 Install the default Plain CLI and MCP server from crates.io. Plain has no model dependencies:
 
 ```bash
-cargo install aimem-cli --version 0.6.5 --locked
+cargo install aimem-cli --version 26.1231.1 --locked
 ```
 
-To enable local ONNX and Gemini dependencies, install with `cargo install aimem-cli --version 0.6.5 --locked --features rag`. MCP still starts in Plain mode; pass `--mcp --rag` to enable RAG.
+To enable local ONNX and Gemini dependencies, install with `cargo install aimem-cli --version 26.1231.1 --locked --features rag`. MCP still starts in Plain mode; pass `--mcp --rag` to enable RAG.
 
 To install Plain from source, run `cargo install --locked --path crates/aimem-cli` from the repository root.
 

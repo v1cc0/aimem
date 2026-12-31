@@ -1,6 +1,6 @@
 {
   "name": "pi-aimem",
-  "version": "26.1229.1",
+  "version": "26.1231.1",
   "type": "module",
   "description": "Project memory and compacted session recall for Pi. Project memory requires the AiMem CLI with --codes support.",
   "license": "MIT",

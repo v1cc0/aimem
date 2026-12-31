@@ -9,18 +9,18 @@ AiMem gives AI agents local, searchable memory. It stores project notes, convers
 
 ## Install
 
-Download a Linux Plain archive from the [0.6.5 release](https://github.com/v1cc0/aimem/releases/tag/v0.6.5): **x86_64 GNU** requires glibc 2.34 or newer; **aarch64 musl** is statically linked. Extract the archive and put `aimem` in a directory on your `PATH`.
+Download a Linux Plain archive from the [26.1231-1 release](https://github.com/v1cc0/aimem/releases/tag/v26.1231-1): **x86_64 GNU** requires the glibc version listed in the release notes; **aarch64 musl** is statically linked. Extract the archive and put `aimem` in a directory on your `PATH`.
 
 Or install the default Plain CLI from crates.io with Rust 1.95 or newer. Plain has no model dependencies:
 
 ```bash
-cargo install aimem-cli --version 0.6.5 --locked
+cargo install aimem-cli --version 26.1231.1 --locked
 ```
 
 For local ONNX and Gemini support, install with the `rag` feature:
 
 ```bash
-cargo install aimem-cli --version 0.6.5 --locked --features rag
+cargo install aimem-cli --version 26.1231.1 --locked --features rag
 ```
 
 To install Plain from source, run `cargo install --locked --path crates/aimem-cli` from the repository root.
@@ -33,7 +33,7 @@ The npm package installs only the Pi extension, not the `aimem` CLI. You need Gi
 
 Optional [project session history](docs/coding-agent-memory.md#portable-session-history) is off by default. If enabled, it stores filtered user and assistant text locally in a Codes database for browsing or export. This is not a complete session backup.
 
-1. Install the Plain CLI above first. Confirm `aimem --help` lists `--codes`.
+1. Install the Plain CLI above first. Confirm `aimem --help` lists `--codes` and `session`.
 2. **Install the Pi extension.** Use one method only; if you previously installed via a symlink at `~/.pi/agent/extensions/aimem-memory.ts`, remove it first.
    - **From npm (recommended):** `pi install npm:pi-aimem`
    - **From the root of this source checkout:** `pi install .`
@@ -121,7 +121,7 @@ The `code_*` tools store and retrieve records you submit explicitly, such as rep
 ## Rust library
 
 ```bash
-cargo add aimem-core@0.6.5 anyhow
+cargo add aimem-core@26.1231.1 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 

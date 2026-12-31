@@ -9,18 +9,18 @@ AiMem 为 AI 助手提供可搜索的本地记忆。它用 Turso 数据库存储
 
 ## 安装
 
-从 [0.6.5 发布页](https://github.com/v1cc0/aimem/releases/tag/v0.6.5)下载 Linux Plain 版压缩包：**x86_64 GNU** 版需要 glibc 2.34 或更新版本；**aarch64 musl** 版为静态链接。解压后，将 `aimem` 放入 `PATH` 中的目录。
+从 [26.1231-1 发布页](https://github.com/v1cc0/aimem/releases/tag/v26.1231-1)下载 Linux Plain 版压缩包：**x86_64 GNU** 版的 glibc 要求见发布说明；**aarch64 musl** 版为静态链接。解压后，将 `aimem` 放入 `PATH` 中的目录。
 
 也可以使用 Rust 1.95 或更新版本从 crates.io 安装默认的 Plain 版 CLI。Plain 版不需要模型依赖：
 
 ```bash
-cargo install aimem-cli --version 0.6.5 --locked
+cargo install aimem-cli --version 26.1231.1 --locked
 ```
 
 如需本地 ONNX 和 Gemini 支持，安装时启用 `rag` feature：
 
 ```bash
-cargo install aimem-cli --version 0.6.5 --locked --features rag
+cargo install aimem-cli --version 26.1231.1 --locked --features rag
 ```
 
 如需从源码安装 Plain 版，请在仓库根目录运行 `cargo install --locked --path crates/aimem-cli`。
@@ -33,7 +33,7 @@ npm 包只安装 Pi 扩展，不包含 `aimem` 命令行工具。需要 Git 和 
 
 可选的[项目会话历史](docs/coding-agent-memory.md#portable-session-history)默认关闭。开启后，经过过滤的用户和助手文本会保存在本地 Codes 数据库中，可浏览或导出；它不是完整会话备份。
 
-1. 先安装上面的 Plain 版 CLI，确认 `aimem --help` 列出了 `--codes`。
+1. 先安装上面的 Plain 版 CLI，确认 `aimem --help` 列出了 `--codes` 和 `session`。
 2. **安装 Pi 扩展。** 只选一种方式。如果之前通过 `~/.pi/agent/extensions/aimem-memory.ts` 符号链接安装过，请先移除该链接。
    - **从 npm 安装（推荐）：** `pi install npm:pi-aimem`
    - **从源码安装，在检出副本的根目录运行：** `pi install .`
@@ -121,7 +121,7 @@ plain 模式使用关键词搜索，只检查文本完全相同的重复项。�
 ## Rust 库
 
 ```bash
-cargo add aimem-core@0.6.5 anyhow
+cargo add aimem-core@26.1231.1 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 

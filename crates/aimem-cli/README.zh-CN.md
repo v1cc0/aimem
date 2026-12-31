@@ -1,6 +1,6 @@
 # aimem-cli
 
-[English](https://github.com/v1cc0/aimem/blob/v0.6.5/crates/aimem-cli/README.md) | **简体中文** | [日本語](https://github.com/v1cc0/aimem/blob/v0.6.5/crates/aimem-cli/README.ja.md)
+[English](https://github.com/v1cc0/aimem/blob/v26.1231-1/crates/aimem-cli/README.md) | **简体中文** | [日本語](https://github.com/v1cc0/aimem/blob/v26.1231-1/crates/aimem-cli/README.ja.md)
 
 `aimem` 提供 AiMem 本地记忆数据库的命令行工具，以及通过标准输入输出通信的 MCP 服务。
 
@@ -9,20 +9,20 @@
 使用 Rust 1.95 或更新版本从 crates.io 安装默认的 Plain 版：
 
 ```bash
-cargo install aimem-cli --version 0.6.5 --locked
+cargo install aimem-cli --version 26.1231.1 --locked
 ```
 
 如需本地 ONNX 和 Gemini 支持，安装时启用 `rag` feature：
 
 ```bash
-cargo install aimem-cli --version 0.6.5 --locked --features rag
+cargo install aimem-cli --version 26.1231.1 --locked --features rag
 ```
 
 如需从源码安装 Plain 版，请在仓库根目录运行 `cargo install --locked --path crates/aimem-cli`。
 
 ## 使用命令行工具
 
-导入项目之前，在项目根目录创建 `aimem.yaml`，并在其中填写 `wing` 名称。加上 `--no-embed` 可只导入文本。[项目配置示例](https://github.com/v1cc0/aimem/blob/v0.6.5/README.zh-CN.md#快速开始)
+导入项目之前，在项目根目录创建 `aimem.yaml`，并在其中填写 `wing` 名称。加上 `--no-embed` 可只导入文本。[项目配置示例](https://github.com/v1cc0/aimem/blob/v26.1231-1/README.zh-CN.md#快速开始)
 
 ```bash
 aimem mine /path/to/project --no-embed
@@ -51,7 +51,7 @@ aimem wake-up
 
 plain 模式使用关键词搜索，只检查文本完全相同的重复项。它不会下载或加载向量模型，也不会运行推理或生成新向量。两种模式共用同一个本地记忆宫殿数据库，已有向量会保留。首次使用 RAG 模式时，可能需要下载本地模型。在 plain 模式下新增的记录仍可在 RAG 模式下通过关键词找到，切换模式不会自动为这些记录生成向量。默认构建中，单独运行 `aimem mine` 和 `aimem search` 使用 Plain 模式。`rag` feature 会启用本地 ONNX 和 Gemini 依赖；MCP 服务仍默认使用 Plain，需传入 `--mcp --rag` 才会启用 RAG。
 
-命令行和 MCP 服务共用数据库，默认路径是 `~/.aimem/aimem.db`。可通过 `AIMEM_DB_PATH` 或 `--db-path /path/to/aimem.db` 指定其他文件。[MCP 工具列表（0.6.5）](https://github.com/v1cc0/aimem/blob/v0.6.5/README.zh-CN.md#mcp)
+命令行和 MCP 服务共用数据库，默认路径是 `~/.aimem/aimem.db`。可通过 `AIMEM_DB_PATH` 或 `--db-path /path/to/aimem.db` 指定其他文件。[MCP 工具列表（26.1231.1）](https://github.com/v1cc0/aimem/blob/v26.1231-1/README.zh-CN.md#mcp)
 
 ## 升级
 

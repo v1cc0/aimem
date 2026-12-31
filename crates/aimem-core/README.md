@@ -1,6 +1,6 @@
 # aimem-core
 
-**Language / 语言 / 言語:** English | [简体中文](https://github.com/v1cc0/aimem/blob/v0.6.5/crates/aimem-core/README.zh-CN.md) | [日本語](https://github.com/v1cc0/aimem/blob/v0.6.5/crates/aimem-core/README.ja.md)
+**Language / 语言 / 言語:** English | [简体中文](https://github.com/v1cc0/aimem/blob/v26.1231-1/crates/aimem-core/README.zh-CN.md) | [日本語](https://github.com/v1cc0/aimem/blob/v26.1231-1/crates/aimem-core/README.ja.md)
 
 `aimem-core` is AiMem's Rust core library.
 
@@ -31,10 +31,10 @@ If your code matches `EmbedError::Fastembed`, switch to `EmbedError::Local`. Use
 
 Use Rust 1.95 or newer. The examples also use Tokio and Anyhow.
 
-Add the Plain library as follows. For the embedding examples below, also run `cargo add aimem-core@0.6.5 --features rag`.
+Add the Plain library as follows. For the embedding examples below, also run `cargo add aimem-core@26.1231.1 --features rag`.
 
 ```bash
-cargo add aimem-core@0.6.5 anyhow
+cargo add aimem-core@26.1231.1 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 

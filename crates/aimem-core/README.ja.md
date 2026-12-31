@@ -1,6 +1,6 @@
 # aimem-core
 
-**Language / 语言 / 言語:** [English](https://github.com/v1cc0/aimem/blob/v0.6.5/crates/aimem-core/README.md) | [简体中文](https://github.com/v1cc0/aimem/blob/v0.6.5/crates/aimem-core/README.zh-CN.md) | 日本語
+**Language / 语言 / 言語:** [English](https://github.com/v1cc0/aimem/blob/v26.1231-1/crates/aimem-core/README.md) | [简体中文](https://github.com/v1cc0/aimem/blob/v26.1231-1/crates/aimem-core/README.zh-CN.md) | 日本語
 
 `aimem-core` は AiMem の Rust コアライブラリです。
 
@@ -23,10 +23,10 @@ EmbeddingGemma 2 ONNX Q8 は 768 次元のベクトルを使用します。MiniL
 
 Rust 1.95 以降が必要です。サンプルでは Tokio と Anyhow も使用します。
 
-以下の手順で Plain 版を追加します。埋め込みの例を実行するには `cargo add aimem-core@0.6.5 --features rag` も実行してください。
+以下の手順で Plain 版を追加します。埋め込みの例を実行するには `cargo add aimem-core@26.1231.1 --features rag` も実行してください。
 
 ```bash
-cargo add aimem-core@0.6.5 anyhow
+cargo add aimem-core@26.1231.1 anyhow
 cargo add tokio --features macros,rt-multi-thread
 ```
 
