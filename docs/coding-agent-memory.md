@@ -27,6 +27,8 @@ Useful implementation evidence in mini-trellis:
 
 AiMem should provide searchable, durable experience. The repository should remain the source of current instructions and code. A past card is evidence to check, not a rule that overrides current files.
 
+For the future NAS/LAN project-history sharing concept, see the [AiMem NAS / LAN sharing design note](aimem-lan-sharing.md). It is a concept only; sharing is not implemented.
+
 The flow to build toward is:
 
 1. At the start of relevant work, confirm the intended local AiMem database and search a small, explicit project scope.
